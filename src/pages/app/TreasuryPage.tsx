@@ -170,7 +170,7 @@ export function TreasuryPage() {
     setBusy("rotate");
     try {
       const result = await rotateWalletSeed();
-      toast.success("Wallet seed rotated — org identity and history unchanged");
+      toast.success("Wallet key rotated — your org and its history are unchanged");
       if (result.sweepErrors.length) {
         toast.error(`Old wallet evacuation incomplete: ${result.sweepErrors.join(" · ")}`);
       }
@@ -233,7 +233,7 @@ export function TreasuryPage() {
           <h1 className="text-2xl md:text-3xl font-serif italic">Treasury</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Two pools: an operational Spark wallet for frequent payments, and an {" "}
-            {org.config?.threshold ?? "M"}-of-{org.config?.vaultSigners.length ?? "N"} taproot reserve for storage.
+            {org.config?.threshold ?? "M"}-of-{org.config?.vaultSigners.length ?? "N"} multisig reserve for storage.
           </p>
         </div>
         {canManage ? (
@@ -277,8 +277,8 @@ export function TreasuryPage() {
         <div className="rounded-lg border border-border bg-bg-elev-1/50 p-5 text-sm text-muted-foreground flex items-start gap-3">
           <Lock className="h-4 w-4 mt-0.5 text-primary shrink-0" />
           <div>
-            The treasury is locked. Unlocking decrypts your NIP-44 wallet share (kind 30079) from your relays and
-            connects the org Spark wallet locally. The seed stays in memory only.
+            The treasury is locked. Unlocking fetches your encrypted key share from the network,
+            connects the org wallet locally, and keeps the key in memory only — never saved to disk.
           </div>
         </div>
       )}
@@ -574,7 +574,7 @@ export function TreasuryPage() {
       {canManage && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/[0.04] p-5 space-y-3">
           <div className="flex items-center gap-2 font-medium text-sm">
-            <Flame className="h-4 w-4 text-destructive" /> Rotate the wallet seed
+            <Flame className="h-4 w-4 text-destructive" /> Rotate the wallet key
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
             If a seed share was leaked or compromised: rotation generates a brand-new Spark wallet seed, re-publishes

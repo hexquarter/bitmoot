@@ -48,7 +48,7 @@ export function MembersPage() {
   const addByNpub = () =>
     run("addNpub", "Proposal published — applies automatically when it passes", async () => {
       if (!newMemberNpub.trim().startsWith("npub1")) {
-        throw new Error("Enter an npub (starts with npub1)");
+        throw new Error("Enter a member address (starts with npub1)");
       }
       await proposeConfigChange({
         action: "addMember",
@@ -81,7 +81,7 @@ export function MembersPage() {
         <div>
           <h1 className="text-2xl md:text-3xl font-serif italic">Members</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Identified by Nostr keys. Council members vote and co-sign treasury moves.
+            Every member has their own key. Council members vote and co-sign treasury moves.
           </p>
         </div>
         {canManage ? (
@@ -123,8 +123,8 @@ export function MembersPage() {
             <IdCard className="h-4 w-4 text-primary" /> Add a member
           </div>
           <p className="text-xs text-muted-foreground">
-            Paste their npub to propose adding them — members vote, and the change applies automatically once it
-            passes: they receive an encrypted seed share and discover the org on their next sign-in.
+            Paste their member address to propose adding them — members vote, and the change applies automatically once
+            it passes: they receive an encrypted key share and discover the org on their next sign-in.
           </p>
           <div className="flex gap-2 flex-wrap">
             <input

@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600&family=Space+Grotesk:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600&family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap');
 @import "tailwindcss";
 @custom-variant dark (&:is(.dark *));
 
@@ -9,8 +9,6 @@
  * classes (e.g. --color-primary -> bg-primary, text-primary).
  *
  * The :root and .dark blocks define the actual color values.
- * All colors MUST use oklch format.
- *
  * To add a new semantic color:
  * 1. Add the variable to :root (light value) and .dark (dark value)
  * 2. Register it in @theme inline as --color-<name>: var(--<name>)
@@ -27,7 +25,7 @@
   --font-sans: 'Inter', system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
   --font-serif: 'Instrument Serif', 'Times New Roman', serif;
-  --font-display: 'Space Grotesk', 'Helvetica Neue', sans-serif;
+  --font-display: 'Inter', 'Helvetica Neue', sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -84,64 +82,67 @@
 }
 
 :root {
-  --radius: 0.625rem;
-  /* Bitcoin DAO dark theme */
-  --background: #000;
-  --foreground: #fff;
-  --bg-elev-1: oklch(0.19 0 0);
-  --bg-elev-2: oklch(0.22 0 0);
-  --card: oklch(0.19 0 0);
-  --card-foreground: oklch(0.93 0 0);
-  --popover: oklch(0.19 0 0);
-  --popover-foreground: oklch(0.93 0 0);
-  --primary: oklch(0.74 0.17 55);          /* Bitcoin orange #F7931A */
-  --primary-foreground: oklch(0.16 0 0);
-  --primary-dim: oklch(0.74 0.17 55 / 0.12);
-  --primary-mid: oklch(0.74 0.17 55 / 0.28);
-  --secondary: oklch(0.24 0 0);
-  --secondary-foreground: oklch(0.93 0 0);
-  --muted: oklch(0.22 0 0);
-  --muted-foreground: oklch(0.62 0 0);
-  --muted-foreground-2: oklch(0.45 0 0);
-  --accent: oklch(0.24 0 0);
-  --accent-foreground: oklch(0.93 0 0);
-  --destructive: oklch(0.66 0.21 25);
-  --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.30 0 0);
-  --border-bright: oklch(0.38 0 0);
-  --input: oklch(0.28 0 0);
-  --ring: oklch(0.74 0.17 55);
-  --green: oklch(0.78 0.16 155);
-  --yellow: oklch(0.85 0.15 90);
-  --blue: oklch(0.72 0.13 250);
-  --purple: oklch(0.74 0.16 305);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.984 0.003 247.858);
-  --sidebar-foreground: oklch(0.129 0.042 264.695);
-  --sidebar-primary: oklch(0.208 0.042 265.755);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.968 0.007 247.896);
-  --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
-  --sidebar-border: oklch(0.929 0.013 255.508);
-  --sidebar-ring: oklch(0.704 0.04 256.788);
-  /* Public site console palette */
-  --bg-void: #0A0B0D;
-  --bg-panel: #101215;
-  --bg-inset: #07080A;
-  --rule: #1E2126;
-  --rule-strong: #2C3037;
-  --ink-hi: #F2F3F5;
-  --ink-mid: #9BA1AB;
-  --ink-low: #5A6069;
+  --radius: 0.75rem;
+  /* Bitcoin DAO dark theme — deep neutral surfaces, hairline rules, Bitcoin orange */
+  --background: #0D0E10;
+  --foreground: #F4F5F6;
+  --bg-elev-1: #15171A;
+  --bg-elev-2: #1C1F23;
+  --card: #15171A;
+  --card-foreground: #F4F5F6;
+  --popover: #15171A;
+  --popover-foreground: #F4F5F6;
+  --primary: #F7931A;                      /* Bitcoin orange */
+  --primary-foreground: #191A1C;
+  --primary-dim: rgb(247 147 26 / 0.15);
+  --primary-mid: rgb(247 147 26 / 0.35);
+  --secondary: #1C1F23;
+  --secondary-foreground: #F4F5F6;
+  --muted: #1C1F23;
+  --muted-foreground: #A6ABB3;
+  --muted-foreground-2: #6E747C;
+  --accent: #1C1F23;
+  --accent-foreground: #F4F5F6;
+  --destructive: #E5544B;
+  --destructive-foreground: #fff;
+  --border: #26292E;
+  --border-bright: #3A3E45;
+  --input: #2E3238;
+  --ring: #F7931A;
+  --green: #34C48C;
+  --yellow: #E0B341;
+  --blue: #5B8DEF;
+  --purple: #A78BFA;
+  --chart-1: #F7931A;
+  --chart-2: #34C48C;
+  --chart-3: #5B8DEF;
+  --chart-4: #E0B341;
+  --chart-5: #A78BFA;
+  --sidebar: #101214;
+  --sidebar-foreground: #F4F5F6;
+  --sidebar-primary: #F7931A;
+  --sidebar-primary-foreground: #191A1C;
+  --sidebar-accent: #1C1F23;
+  --sidebar-accent-foreground: #F4F5F6;
+  --sidebar-border: #232529;
+  --sidebar-ring: #F7931A;
+  /* Public site palette */
+  --bg-void: #0D0E10;
+  --bg-panel: #121417;
+  --bg-inset: #1A1D21;
+  --rule: #232529;
+  --rule-strong: #34383E;
+  --ink-hi: #F4F5F6;
+  --ink-mid: #A6ABB3;
+  --ink-low: #6E747C;
   --sats: #F7931A;
-  --stable: #4DD4A0;
+  /* Bright amber for small orange text on dark surfaces */
+  --sats-ink: #FFAD45;
+  --primary-ink: #FFAD45;
+  --stable: #34C48C;
   --pending: #E0B341;
-  --danger: #E05252;
-  --nostr: #8B7CF6;
+  --danger: #E5544B;
+  --nostr: #A78BFA;
 }
 
 .dark {
@@ -180,6 +181,14 @@
 }
 
 @layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
   * {
     border-color: var(--color-border);
   }
@@ -189,5 +198,23 @@
     color: var(--color-foreground);
     font-feature-settings: "ss01", "cv11";
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
+
+  ::selection {
+    background: var(--primary-mid);
+    color: var(--foreground);
+  }
+}
+
+/* Bitcoin orange fills carry dark ink; orange *text* on white uses the darker
+   amber (--sats-ink) so 10px mono labels stay readable. Unlayered to win over
+   Tailwind's utilities layer. */
+.text-sats,
+.hover\:text-primary:hover,
+.group:hover .group-hover\:text-primary {
+  color: var(--sats-ink);
+}
+.text-primary {
+  color: var(--primary-ink);
 }

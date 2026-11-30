@@ -129,7 +129,7 @@ export function SettingsPage() {
 
   const addBlossom = () => {
     const url = newBlossom.trim().replace(/\/+$/, "");
-    if (!/^https?:\/\//.test(url)) return toast.error("Blossom server must start with https://");
+    if (!/^https?:\/\//.test(url)) return toast.error("Media server must start with https://");
     if ((settings.blossomServers ?? []).includes(url)) return toast.error("Server already listed");
     setBlossomServers([...(settings.blossomServers ?? []), url]);
     setNewBlossom("");
@@ -150,10 +150,10 @@ export function SettingsPage() {
     <div className="space-y-6 max-w-3xl">
       <div>
         <h1 className="text-2xl md:text-3xl font-serif italic">Settings</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Your Nostr identity, network, relays, org, and keys.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Your account, network, servers, org, and keys.</p>
       </div>
 
-      <Section icon={UserRound} title="Nostr profile" desc="Your public name and picture, stored as a signed Nostr event.">
+      <Section icon={UserRound} title="Profile" desc="Your public name and picture, signed by your key.">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-bg-elev-2/40 p-3">
           <div className="min-w-0">
             <div className="text-sm font-medium">{auth ? profileLabel(auth.pubkey, profile) : "Not signed in"}</div>
@@ -168,7 +168,7 @@ export function SettingsPage() {
         </div>
       </Section>
 
-      <Section icon={Zap} title="Spark network" desc="Which Spark network the org wallet connects to.">
+      <Section icon={Zap} title="Payment network" desc="The network the org wallet connects to.">
         <div className="flex gap-2">
           {(["MAINNET", "REGTEST"] as const).map((n) => (
             <button
@@ -177,8 +177,8 @@ export function SettingsPage() {
               className={
                 "h-10 px-4 rounded-md text-xs font-mono uppercase tracking-wider border transition " +
                 (settings.network === n
-                  ? "border-primary/60 bg-primary-dim text-primary"
-                  : "border-border text-muted-foreground hover:text-foreground hover:border-border-bright")
+                  ? "border-foreground bg-foreground text-background"
+                  : "bg-background border-border text-muted-foreground hover:text-foreground hover:border-border-bright")
               }
             >
               {n}
@@ -192,7 +192,7 @@ export function SettingsPage() {
         </p>
       </Section>
 
-      <Section icon={Code2} title="Advanced mode" desc="Show raw Nostr events, signatures, and PSBT data when reviewing proposals.">
+      <Section icon={Code2} title="Advanced mode" desc="Show raw events, signatures, and transaction data when reviewing proposals.">
         <button
           onClick={() => setSettings({ advancedMode: !settings.advancedMode })}
           className={
@@ -209,7 +209,7 @@ export function SettingsPage() {
         </p>
       </Section>
 
-      <Section icon={Globe2} title="Organization" desc="The org npub this workspace reads and publishes to.">
+      <Section icon={Globe2} title="Organization" desc="The org address this workspace reads and publishes to.">
         <div>
           <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">Org npub</label>
           <div className="mt-1.5 flex gap-2">
@@ -233,7 +233,7 @@ export function SettingsPage() {
       </Section>
 
       {org.myRole === "admin" && org.orgPubkey && (
-        <Section icon={Globe2} title="Organization profile" desc="Public metadata for the org's Nostr identity, signed with the org key.">
+        <Section icon={Globe2} title="Organization profile" desc="Public info for the org, signed with the org key.">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <Avatar name={org.config?.name ?? org.orgNpub ?? "org"} src={orgProfile?.picture} size={40} />
@@ -255,7 +255,7 @@ export function SettingsPage() {
                   <Input name="displayName" defaultValue={orgProfile?.display_name ?? ""} placeholder="Probe Council HQ" />
                 </Field>
               </div>
-              <Field label="About" hint="Shown with the org npub in every Nostr client.">
+              <Field label="About" hint="Shown with the org address across apps.">
                 <textarea
                   name="about"
                   defaultValue={orgProfile?.about ?? org.config?.description ?? ""}
@@ -273,10 +273,10 @@ export function SettingsPage() {
                 </Field>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Nostr address" hint="NIP-05 identifier for the org, e.g. org@yourdomain.">
+                <Field label="Verified address" hint="name@domain verified by your domain, e.g. org@yourdomain.">
                   <Input name="nip05" defaultValue={orgProfile?.nip05 ?? ""} placeholder="org@example.com" />
                 </Field>
-                <Field label="Lightning address" hint="LUD-16 address for org zaps.">
+                <Field label="Lightning address" hint="For receiving payments to the org.">
                   <Input name="lud16" defaultValue={orgProfile?.lud16 ?? ""} placeholder="org@wallet.com" />
                 </Field>
               </div>
@@ -299,7 +299,7 @@ export function SettingsPage() {
         </Section>
       )}
 
-      <Section icon={Radio} title="Nostr relays" desc="Where governance events are published and read from.">
+      <Section icon={Radio} title="Sync servers" desc="Where org events are published and read from.">
         {settings.relays.map((r) => (
           <div key={r} className="flex items-center justify-between rounded-md border border-border bg-bg-elev-2/40 px-3 py-2.5">
             <div className="flex items-center gap-2 min-w-0">
@@ -334,7 +334,7 @@ export function SettingsPage() {
         </button>
       </Section>
 
-      <Section icon={ImageIcon} title="Media servers" desc="Blossom servers (BUD-01/02) that store uploaded images and videos. Uploads are signed with your Nostr identity; the first server that accepts the blob wins.">
+      <Section icon={ImageIcon} title="Media servers" desc="Servers that store uploaded images and videos. Uploads are signed with your key; the first server that accepts the file wins.">
         {(settings.blossomServers ?? []).map((r) => (
           <div key={r} className="flex items-center justify-between rounded-md border border-border bg-bg-elev-2/40 px-3 py-2.5">
             <div className="flex items-center gap-2 min-w-0">

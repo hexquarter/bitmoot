@@ -33,7 +33,7 @@ export function Button({ variant = "secondary", size = "md", className, ...props
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <div className={cn("rounded-lg border border-border bg-bg-elev-1/50", className)}>
+    <div className={cn("rounded-lg border border-border bg-bg-elev-1/50 shadow-[0_1px_2px_rgba(0,0,0,0.35),0_6px_20px_-10px_rgba(0,0,0,0.5)]", className)}>
       {children}
     </div>
   );
@@ -60,7 +60,7 @@ export function Field({
 }
 
 export const inputClass =
-  "w-full h-10 rounded-md border border-border bg-bg-elev-2/50 px-3 text-sm focus:outline-none focus:border-primary/60 transition";
+  "w-full h-10 rounded-md border border-border bg-bg-elev-2/50 px-3 text-sm placeholder:text-muted-foreground-2 focus:outline-none focus:border-primary/60 focus:bg-background transition";
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cn(inputClass, props.className)} />;

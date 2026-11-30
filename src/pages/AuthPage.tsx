@@ -117,7 +117,7 @@ export function AuthPage() {
               onClick={() => setAdvanced((value) => !value)}
               className="inline-flex items-center gap-1 text-xs text-muted-foreground transition hover:text-primary"
             >
-              Already have a Nostr key? Advanced sign-in
+              Already have a key? Advanced sign-in
               <ChevronDown className={"h-3.5 w-3.5 transition " + (advanced ? "rotate-180" : "")} />
             </button>
           </div>
@@ -126,10 +126,10 @@ export function AuthPage() {
             <div className="space-y-4">
               <Card className="space-y-3 p-5">
                 <div className="flex items-center gap-2 text-sm font-medium">
-                  <Puzzle className="h-4 w-4 text-primary" /> Nostr extension
+                  <Puzzle className="h-4 w-4 text-primary" /> Browser extension
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  Connect Alby or another NIP-07 extension. The key stays in the extension.
+                  Use Alby or a compatible wallet extension. Your key stays in the extension.
                 </p>
                 <Button
                   className="w-full"
@@ -142,7 +142,7 @@ export function AuthPage() {
 
               <Card className="space-y-3 p-5">
                 <div className="flex items-center gap-2 text-sm font-medium">
-                  <KeyRound className="h-4 w-4 text-primary" /> Secret key (nsec)
+                  <KeyRound className="h-4 w-4 text-primary" /> Recovery key
                 </div>
                 <Input
                   type="password"
@@ -156,13 +156,13 @@ export function AuthPage() {
                   disabled={busy !== null || !nsec.trim()}
                   onClick={() => run("nsec", () => signInWithNsec(nsec))}
                 >
-                  {busy === "nsec" ? "Signing in…" : "Use secret key"}
+                  {busy === "nsec" ? "Signing in…" : "Use recovery key"}
                 </Button>
               </Card>
 
               {showRestore ? (
                 <Card className="space-y-3 p-5">
-                  <Field label="Seed words">
+                  <Field label="Recovery phrase">
                     <textarea
                       value={mnemonic}
                       onChange={(e) => setMnemonic(e.target.value)}
@@ -185,7 +185,7 @@ export function AuthPage() {
                   onClick={() => setShowRestore(true)}
                   className="mx-auto flex items-center gap-1 text-xs text-muted-foreground transition hover:text-primary"
                 >
-                  Restore from seed words <ArrowRight className="h-3 w-3" />
+                  Restore from recovery phrase <ArrowRight className="h-3 w-3" />
                 </button>
               )}
             </div>

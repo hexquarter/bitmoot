@@ -134,7 +134,7 @@ function NewProposal({ onDone }: { onDone: () => void }) {
                       removeXOnly: removeKey || undefined,
                     };
         await proposeConfigChange(change);
-        toast.success("Governance proposal published to Nostr");
+        toast.success("Governance proposal published");
         onDone();
       } catch (e) {
         toast.error(e instanceof Error ? e.message : String(e));
@@ -151,7 +151,7 @@ function NewProposal({ onDone }: { onDone: () => void }) {
           content: postContent,
           subject: postSubject.trim() || undefined,
         });
-        toast.success("Post proposal published to Nostr — it goes to the feed when the vote passes");
+        toast.success("Post proposal published — it goes to the feed when the vote passes");
         onDone();
       } catch (e) {
         toast.error(e instanceof Error ? e.message : String(e));
@@ -180,7 +180,7 @@ function NewProposal({ onDone }: { onDone: () => void }) {
         onchainAddress:
           type === "payment" && paymentMethod === "onchain" ? recipient.trim() : undefined,
       });
-      toast.success("Proposal published to Nostr");
+      toast.success("Proposal published");
       onDone();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -209,7 +209,7 @@ function NewProposal({ onDone }: { onDone: () => void }) {
         {(["payment", "post", "general", "config"] as const).map((t) => (
           <button key={t} onClick={() => setType(t)}
             className={"h-9 px-4 rounded-md text-xs font-mono uppercase tracking-wider border transition " +
-              (type === t ? "border-primary/50 bg-primary-dim text-primary" : "border-border text-muted-foreground hover:text-foreground")}>
+              (type === t ? "border-foreground bg-foreground text-background" : "bg-background border-border text-muted-foreground hover:text-foreground")}>
             {t === "config" ? "governance" : t === "post" ? "feed post" : t}
           </button>
         ))}
@@ -218,7 +218,7 @@ function NewProposal({ onDone }: { onDone: () => void }) {
         <div className="space-y-4">
           <div>
             <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-              Subject (optional, NIP-14)
+              Subject (optional)
             </label>
             <input value={postSubject} onChange={(e) => setPostSubject(e.target.value.slice(0, 120))}
               placeholder="e.g. Quarterly update"
@@ -229,7 +229,7 @@ function NewProposal({ onDone }: { onDone: () => void }) {
               Post content
             </label>
             <textarea value={postContent} onChange={(e) => setPostContent(e.target.value)} rows={5}
-              placeholder="The note that will be published to the feed… @mentions (nostr: URIs), #hashtags and media links embed for all Nostr clients."
+              placeholder="The note that will be published to the feed… @mentions, #hashtags and media links embed for readers."
               className="w-full rounded-md border border-border bg-bg-elev-2/50 px-3 py-2 text-sm focus:outline-none focus:border-primary/60 transition resize-none" />
             <div className="mt-1 text-[10px] font-mono text-muted-foreground-2">{postContent.length} chars</div>
           </div>
@@ -588,7 +588,7 @@ function SpendActions({ proposal }: { proposal: ProposalView }) {
     setBusy("create");
     try {
       await createVaultSpend(proposal);
-      toast.success("PSBT built, signed and published for co-signing");
+      toast.success("Signed and sent to co-signers");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -830,7 +830,7 @@ function ProposalReviewDialog({ proposal, onClose }: { proposal: ProposalView; o
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-6"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-[2px] p-0 sm:items-center sm:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -840,7 +840,7 @@ function ProposalReviewDialog({ proposal, onClose }: { proposal: ProposalView; o
         role="dialog"
         aria-modal="true"
         aria-labelledby="proposal-review-title"
-        className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-t-xl border border-border bg-bg-panel shadow-2xl sm:rounded-xl"
+        className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-t-xl border border-border bg-bg-panel shadow-[0_28px_80px_-24px_rgba(0,0,0,0.8)] sm:rounded-xl"
       >
         <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-border bg-bg-panel px-5 py-4">
           <div className="min-w-0">
@@ -916,7 +916,7 @@ function ProposalReviewDialog({ proposal, onClose }: { proposal: ProposalView; o
               </div>
               <div className="mt-1.5 text-[11px] text-muted-foreground">
                 When this passes with the current threshold of yes-votes, it publishes to the org feed as a
-                standard kind:1 Nostr note{proposal.feedPost.replaceId ? " and retracts the note it edits" : ""}.
+                standard feed note{proposal.feedPost.replaceId ? " and retracts the note it edits" : ""}.
               </div>
             </div>
           )}
@@ -1068,7 +1068,7 @@ function ProposalReviewDialog({ proposal, onClose }: { proposal: ProposalView; o
             {advanced && (
               <div className="mt-4 space-y-5">
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <ReviewStat label="Taproot vault" value={details?.vaultAddress ?? org.vault?.address ?? "incomplete"} mono />
+                  <ReviewStat label="Vault address" value={details?.vaultAddress ?? org.vault?.address ?? "incomplete"} mono />
                   <ReviewStat
                     label="Threshold"
                     value={details?.threshold ? `${details.threshold}-of-${org.config?.vaultSigners.length ?? "?"}` : "—"}
@@ -1078,7 +1078,7 @@ function ProposalReviewDialog({ proposal, onClose }: { proposal: ProposalView; o
 
                 {loadingDetails || !details ? (
                   <div className="flex items-center gap-2 rounded-md border border-border bg-bg-elev-2/30 px-4 py-3 text-xs text-muted-foreground">
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Loading Nostr events from relays…
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" /> Loading events from the network…
                   </div>
                 ) : (
                   <>
@@ -1087,7 +1087,7 @@ function ProposalReviewDialog({ proposal, onClose }: { proposal: ProposalView; o
                         <Shield className="h-3 w-3" /> Signature roster
                       </div>
                       <p className="text-[11px] leading-relaxed text-muted-foreground-2">
-                        Votes are signed Nostr events. Vault co-signatures are only needed when an
+                        Votes are signed by each member. Vault co-signatures are only needed when an
                         approved on-chain payout is being broadcast, so &ldquo;not signed&rdquo; is
                         expected while a proposal is only being voted on.
                       </p>
@@ -1153,7 +1153,7 @@ export function ProposalsPage() {
         <div>
           <h1 className="text-2xl md:text-3xl font-serif italic">Proposals</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Signed via Nostr (kind 37000 + votes), settled by {threshold || "M"}-of-{org.config?.vaultSigners.length ?? "N"} taproot multisig.
+            Signed via member key signatures, settled by the {threshold || "M"}-of-{org.config?.vaultSigners.length ?? "N"} multisig vault.
           </p>
         </div>
         {canPropose && (
@@ -1206,8 +1206,8 @@ export function ProposalsPage() {
             className={
               "h-8 px-3 rounded-md text-xs font-mono uppercase tracking-wider border transition " +
               (filter === key
-                ? "bg-bg-elev-2 border-border-bright text-foreground"
-                : "border-border text-muted-foreground hover:text-foreground hover:border-border-bright")
+                ? "bg-foreground border-foreground text-background"
+                : "bg-background border-border text-muted-foreground hover:text-foreground hover:border-border-bright")
             }
           >
             {label}
@@ -1262,7 +1262,7 @@ export function ProposalsPage() {
                   <div className="h-1.5 rounded-full bg-bg-elev-2 overflow-hidden">
                     <div className="h-full bg-primary transition-all" style={{ width: `${yesPct}%` }} />
                   </div>
-                  <div className="text-[10px] font-mono text-muted-foreground-2 mt-1">{p.yesCount}/{threshold} member votes</div>
+                  <div className="text-[10px] font-mono text-muted-foreground-2 mt-1">{Math.round(yesPct)}% quorum</div>
                 </div>
                 <div className="md:col-span-1 flex md:justify-end">
                   <span className={"text-[10px] font-mono uppercase tracking-wider px-2 py-1 rounded border flex items-center gap-1 " + statusStyle[status]}>

@@ -43,7 +43,7 @@ export function ProfilePage() {
     setRefreshing(true);
     try {
       await fetchProfiles([signer.pubkey], true);
-      toast.success("Profile refreshed from Nostr");
+      toast.success("Profile refreshed");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -68,7 +68,7 @@ export function ProfilePage() {
         lud16: text("lud16"),
         website: text("website"),
       });
-      toast.success("Profile published to Nostr");
+      toast.success("Profile published");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -80,7 +80,7 @@ export function ProfilePage() {
     <div className="max-w-3xl space-y-6">
       <PageHeader
         title="Your profile"
-        description="This is public on Nostr. Other members see it when you post, vote or request to join."
+        description="This is your public identity — other members see it when you post, vote or request to join."
         action={
           <div className="flex items-center gap-3">
             <span
@@ -97,7 +97,7 @@ export function ProfilePage() {
             </span>
             <Button onClick={refresh} disabled={refreshing}>
               <RefreshCw className={"h-4 w-4 " + (refreshing ? "animate-spin" : "")} />
-              {refreshing ? "Refreshing…" : "Refresh from Nostr"}
+              {refreshing ? "Refreshing…" : "Refresh from network"}
             </Button>
           </div>
         }
@@ -196,7 +196,7 @@ export function ProfilePage() {
             </Field>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Nostr address" hint="NIP-05 name@domain, verified by your domain">
+            <Field label="Verified address" hint="name@domain, verified by your domain">
               <Input
                 name="nip05"
                 defaultValue={remote?.nip05 ?? ""}

@@ -32,7 +32,7 @@ function CreatedOrgCard({ onDone }: { onDone: () => void }) {
         </div>
         <h2 className="mt-2 text-xl font-serif italic">Your organization is live</h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          The treasury seed was generated and encrypted into one share per administrator.
+          The vault key was generated and split into one encrypted share per administrator.
           It is never shown or exported in plain text — each admin decrypts their share in
           memory only to sign org events and operate the wallet.
         </p>
@@ -85,7 +85,7 @@ function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
       });
       onCreated();
       reload();
-      toast.success("Organization created — treasury seed encrypted into admin shares");
+      toast.success("Organization created — vault key encrypted into admin shares");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -120,12 +120,12 @@ function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
               <div className="font-medium">Your organizations</div>
               <span className="font-mono text-[11px] text-muted-foreground">
-                {loading ? "SEARCHING RELAYS…" : `${orgs.length} FOUND`}
+                {loading ? "SEARCHING…" : `${orgs.length} FOUND`}
               </span>
             </div>
             {orgs.length === 0 && !loading && (
               <div className="px-5 py-8 text-sm text-muted-foreground">
-                No organizations found for this key yet. Join one with an invite address, or create your own.
+                No organizations yet. Join one with an invite address, or create your own.
               </div>
             )}
             <div className="divide-y divide-border">
@@ -163,7 +163,7 @@ function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
               <Plus className="h-6 w-6 text-primary" />
               <div className="mt-3 font-medium">Create an organization</div>
               <p className="mt-1 text-xs text-muted-foreground">
-                Set the name, invite your co-signers and publish the group to Nostr.
+                Set the name, invite your co-signers and set up the shared vault.
               </p>
               <Button className="mt-4" onClick={() => setMode("create")}>Start a group</Button>
             </Card>
@@ -171,7 +171,7 @@ function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
               <Users className="h-6 w-6 text-primary" />
               <div className="mt-3 font-medium">Join an organization</div>
               <p className="mt-1 text-xs text-muted-foreground">
-                Paste the organization's npub from an invitation and send a short request.
+                Paste the org address from your invitation and send a short request.
               </p>
               <Button className="mt-4" onClick={() => setMode("join")}>Join a group</Button>
             </Card>
@@ -261,8 +261,8 @@ function OrgSetup({ onCreated }: { onCreated: () => void }) {
         title={`Hello, ${profileLabel(signer.pubkey, profile)}`}
         description={
           profileSubtitle(profile)
-            ? `${profileSubtitle(profile)} · Your Nostr identity is already your account. Pick an organization below, or start one.`
-            : "Your Nostr identity is already your account. Pick an organization below, or start one."
+            ? `${profileSubtitle(profile)} · Your account is portable — it works across devices and apps. Pick an organization below, or start one.`
+            : "Your account is portable — it works across devices and apps. Pick an organization below, or start one."
         }
         action={<Link to="/app/profile" className="text-sm text-primary hover:underline">Edit my profile →</Link>}
       />

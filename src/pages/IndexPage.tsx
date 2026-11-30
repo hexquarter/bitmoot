@@ -8,15 +8,15 @@ import FeedImg from "../assets/feed.png";
 const useCases = [
   ["01", "CREATOR COLLECTIVES", "Pool revenue. Vote on releases. Pay contributors without an admin in the middle.", "Studio Halftone · 12 members · 3-of-5"],
   ["02", "INVESTMENT CLUBS", "Make the treasury visible, the decision public, and the disbursement signed by the people who own it.", "Northstar Club · 5 signers · 0 custodians"],
-  ["03", "OPEN-SOURCE GUILDS", "Fund proposals and stream USDB to the people doing the work. Identity stays portable on Nostr.", "Otterhash · 28 contributors · 14 active streams"],
+  ["03", "OPEN-SOURCE GUILDS", "Fund proposals and stream stable dollars to the people doing the work. Accounts stay portable across apps.", "Otterhash · 28 contributors · 14 active streams"],
   ["04", "LOCAL COMMUNITIES", "Collect dues, publish the ledger, and decide together. The rules are visible before the money moves.", "Common Ground · 41 members · 21 proposals"],
 ];
 
 const productPreviews = [
-  ["01", "GOVERN", "Proposals & votes that just work", "Draft a proposal, attach a budget, and let members vote privately — every proposal and vote is end-to-end encrypted to the organization's members. Even the org's own rules change by vote: thresholds, signers, members, permissions.", "NIP-44 E2E · KIND 37000 · GOVERNANCE BY VOTE", ProposalImg, "NOSTR GOVERNANCE"],
-  ["02", "CUSTODY", "A treasury with two tiers", "A capped operational wallet for daily spending, and a Taproot M-of-N reserve for storage. Excess sweeps to cold storage; every reserve movement is co-signed by the council.", "HOT + COLD · TAPROOT M-OF-N · SIGNED SWEEPS", TreasuryImg, "BITCOIN TREASURY"],
-  ["03", "PAY", "Payments in seconds", "Pay contributors instantly over Lightning or USDB, within a cap your council sets. Larger amounts settle through the multisig — always against a passed proposal.", "LIGHTNING · USDB · CAPPED HOT WALLET", PaymentImg, "PAYMENTS / USDB"],
-  ["04", "COMMUNICATE", "An audience you control", "Publish signed updates to your own Nostr feed. Decide who may post, and keep your identity and history portable — outsiders can shout at relays, your org only hears members.", "KIND 1 · MEMBER-SIGNED · FORGERY-PROOF", FeedImg, "NOSTR FEED"],
+  ["01", "GOVERN", "Proposals & votes that just work", "Draft a proposal, attach a budget, and let members vote privately — every proposal and vote is end-to-end encrypted. Even the org's own rules change by vote: thresholds, signers, members, permissions.", "END-TO-END ENCRYPTED · GOVERNANCE BY VOTE", ProposalImg, "GOVERNANCE"],
+  ["02", "CUSTODY", "A treasury with two tiers", "A capped day-to-day wallet for spending, and an M-of-N multisig reserve for storage. Excess sweeps to cold storage; every movement is co-signed by the council.", "HOT + COLD · MULTISIG M-OF-N · SIGNED SWEEPS", TreasuryImg, "BITCOIN TREASURY"],
+  ["03", "PAY", "Payments in seconds", "Pay contributors instantly over Lightning or in stable dollars, within a cap your council sets. Larger amounts settle through the multisig — always against a passed proposal.", "LIGHTNING · USDB · CAPPED HOT WALLET", PaymentImg, "PAYMENTS / USDB"],
+  ["04", "COMMUNICATE", "An audience you control", "Publish signed updates to your own feed. Decide who may post, and keep your identity and history portable — outsiders can shout, your org only hears members.", "SIGNED TO NOSTR · FORGERY-PROOF · PORTABLE", FeedImg, "NOSTR FEED"],
 ];
 
 /** Shared micro-label style: 10px IBM Plex Mono, uppercase, wide tracking. */
@@ -48,7 +48,7 @@ function MarkIcon({ type }: { type: "audit" | "descriptor" | "builder" | "privac
 }
 
 const buttonPrimary =
-  "inline-block bg-sats px-4 py-3 font-mono text-[11px] uppercase tracking-[.08em] text-bg-void hover:translate-x-[1px] hover:translate-y-[-1px] hover:bg-[#ffad45]";
+  "inline-block bg-sats px-4 py-3 font-mono text-[11px] uppercase tracking-[.08em] text-[#191A1C] shadow-[0_1px_2px_rgba(0,0,0,0.4)] hover:translate-x-[1px] hover:translate-y-[-1px] hover:bg-[#FFAD45] hover:shadow-[0_8px_24px_-8px_rgba(247,147,26,0.5)]";
 const quietLink = "font-mono text-[11px] uppercase text-ink-mid hover:text-ink-hi";
 
 export function Index() {
@@ -70,6 +70,7 @@ export function Index() {
         <nav className={`ml-auto mr-[clamp(24px,5vw,76px)] flex gap-[30px] ${label} max-[800px]:hidden`} aria-label="Main navigation">
           <a className="text-ink-mid hover:text-ink-hi" href="#use-cases">Use cases</a>
           <a className="text-ink-mid hover:text-ink-hi" href="#stack">The stack</a>
+          <a className="text-ink-mid hover:text-ink-hi" href="#how-it-works">How it works</a>
           <a className="text-ink-mid hover:text-ink-hi" href="#self-sovereign">Self-sovereign</a>
         </nav>
         <Link className={`${label} border-l border-rule-strong pl-6 text-ink-mid hover:text-ink-hi`} to="/auth">
@@ -86,31 +87,32 @@ export function Index() {
             <i className="mr-2 inline-block h-1.5 w-1.5 rounded-full bg-sats" /> BITCOIN-NATIVE DAO INFRASTRUCTURE
           </p>
           <h1 id="hero-title" className={`max-w-[790px] text-[clamp(2.7rem,6.1vw,5.7rem)] ${heading}`}>
-            Vote on Nostr.<br />
-            <em className="font-serif text-sats">Custody</em> on Taproot.<br />
-            Pay over Lightning.
+            Vote <em className="font-serif text-sats">together</em>.<br />
+            Hold your own keys.<br />
+            Pay in seconds.
           </h1>
-          <p className="my-7 max-w-[48ch] text-[17px] leading-[1.6] text-ink-mid">
+          <p className="my-7 text-[17px] leading-[1.6] text-ink-mid">
             BitMoot is the operating layer for groups that govern together, hold their own keys, and move money without
-            asking permission. Proposals and votes stay end-to-end encrypted for maximum privacy. Free to use — a small
-            1% fee on each validated payment keeps the lights on.
+            asking permission. 
+          </p>
+          <p className="my-7 text-sm text-muted-foreground">
+            Backed by Nostr and Bitcoin, proposals and votes stay
+            encrypted and the record can't be edited.
           </p>
           <div className="flex items-center gap-[25px]">
             <Link className={buttonPrimary} to="/auth">Register your DAO <span className="ml-[7px] text-sats">↗</span></Link>
-            <a className={quietLink} href="#proof">View a live DAO <span className="ml-[5px] text-sats">→</span></a>
           </div>
           <div className={`mt-[62px] flex flex-wrap gap-x-[25px] gap-y-3.5 border-t border-rule pt-3.5 ${label}`}>
-            <a className="text-ink-mid hover:text-ink-hi" href="#proof"><MarkIcon type="audit" /> AUDIT LOG <span className="ml-[5px] text-ink-low">verified</span></a>
-            <a className="text-ink-mid hover:text-ink-hi" href="#proof"><MarkIcon type="descriptor" /> DESCRIPTOR <span className="ml-[5px] text-ink-low">bc1p…7k4q</span></a>
-            <a className="text-ink-mid hover:text-ink-hi" href="#self-sovereign"><MarkIcon type="privacy" /> E2E ENCRYPTED <span className="ml-[5px] text-ink-low">proposals + votes</span></a>
-            <a className="text-ink-mid hover:text-ink-hi" href="#start"><MarkIcon type="builder" /> PRICING <span className="ml-[5px] text-ink-low">free · 1% per payment</span></a>
+            <a className="text-ink-mid hover:text-ink-hi" href="#how-it-works"><MarkIcon type="audit" /> AUDIT LOG <span className="ml-[5px] text-ink-low">verified</span></a>
+            <a className="text-ink-mid hover:text-ink-hi" href="#how-it-works"><MarkIcon type="descriptor" /> MULTI-SIG <span className="ml-[5px] text-ink-low">3 of 5</span></a>
+            <a className="text-ink-mid hover:text-ink-hi" href="#how-it-works"><MarkIcon type="privacy" /> ENCRYPTED <span className="ml-[5px] text-ink-low">proposals + votes</span></a>
             <a className="text-ink-mid hover:text-ink-hi" href="https://hexquarter.com" target="_blank"><MarkIcon type="builder" /> BUILT BY <span className="ml-[5px] text-ink-low">HexQuarter</span></a>
           </div>
         </div>
 
         <div
           aria-label="Live DAO demonstration"
-          className="relative z-[1] max-w-[530px] min-w-0 self-center border border-rule-strong bg-bg-panel font-mono after:absolute after:right-[-5px] after:top-[-5px] after:h-[9px] after:w-[9px] after:border-r after:border-t after:border-sats after:content-[''] max-[800px]:mt-[60px]"
+          className="relative z-[1] max-w-[530px] min-w-0 self-center border border-rule-strong bg-bg-panel font-mono shadow-[0_32px_90px_-36px_rgba(0,0,0,0.85),0_1px_3px_rgba(0,0,0,0.4)] after:absolute after:right-[-5px] after:top-[-5px] after:h-[9px] after:w-[9px] after:border-r after:border-t after:border-sats after:content-[''] max-[800px]:mt-[60px]"
         >
           <div className={`flex justify-between border-b border-rule px-4 py-3 ${labelMuted}`}>
             <span><i className="mr-[5px] inline-block h-1.5 w-1.5 rounded-full bg-stable" /> LIVE DEMO</span>
@@ -142,7 +144,7 @@ export function Index() {
             <div className="text-sm text-sats">042</div>
             <div className="min-w-0 flex-1">
               <span className="block">Q2 video grants</span>
-              <small className="mt-[3px] block text-[9px] text-ink-low">NOSTR EVENT · KIND 37000</small>
+              <small className="mt-[3px] block text-[9px] text-ink-low">MEMBER VOTE · VERIFIED</small>
               <div className="mt-3 flex gap-[3px]">
                 <b className="block h-[3px] w-[25px] bg-sats" /><b className="block h-[3px] w-[25px] bg-sats" /><b className="block h-[3px] w-[25px] bg-sats" /><i className="block h-[3px] w-[25px] bg-rule-strong" /><i className="block h-[3px] w-[25px] bg-rule-strong" />
               </div>
@@ -152,12 +154,12 @@ export function Index() {
           <div className="border-t border-rule px-5 py-2">
             <div className="flex items-center gap-2 py-[7px] text-[10px] text-ink-mid">
               <span className="text-[17px] text-sats">↳</span>
-              <span>taproot / key-path spend</span>
+              <span>shared vault / co-signed spend</span>
               <b className="ml-auto font-normal text-stable">3 of 5 signed</b>
             </div>
             <div className="flex items-center gap-2 py-[7px] text-[10px] text-ink-mid">
               <span className="text-[17px] text-nostr">◎</span>
-              <span>wss://relay.bitmoot.xyz</span>
+              <span>relay.bitmoot.xyz</span>
               <b className="ml-auto font-normal text-stable">connected</b>
             </div>
           </div>
@@ -165,9 +167,6 @@ export function Index() {
             <span>BLOCK <b className="font-normal text-ink-hi">{block.toLocaleString()}</b></span>
             <span>LAST EVENT <b className="font-normal text-ink-hi">12s ago</b></span>
           </div>
-        </div>
-        <div className="absolute bottom-[35px] left-[calc(50%+40px)] rotate-[-4deg] font-mono text-[10px] text-ink-low max-[800px]:bottom-6 max-[800px]:left-auto max-[800px]:right-6">
-          ← real state, not a promise
         </div>
       </section>
 
@@ -177,16 +176,16 @@ export function Index() {
           <span className="font-mono text-[9px] tracking-[.1em] text-ink-low">TO USE, NO SUBSCRIPTION</span>
         </div>
         <div className="border-r border-rule py-[22px] pr-[25px] last:border-r-0 [&:nth-child(n+2)]:pl-[25px] max-[800px]:[&:nth-child(2)]:border-r-0 max-[800px]:[&:nth-child(n+3)]:border-t max-[800px]:[&:nth-child(3)]:pl-0 max-[800px]:[&:nth-child(4)]:pl-[25px]">
-          <strong className="block font-mono text-[23px] font-normal">1%</strong>
-          <span className="font-mono text-[9px] tracking-[.1em] text-ink-low">PER VALIDATED PAYMENT</span>
+          <strong className="block font-mono text-[23px] font-normal">SECURE</strong>
+          <span className="font-mono text-[9px] tracking-[.1em] text-ink-low">END TO END ENCRYPTED</span>
         </div>
         <div className="border-r border-rule py-[22px] pr-[25px] last:border-r-0 [&:nth-child(n+2)]:pl-[25px] max-[800px]:[&:nth-child(2)]:border-r-0 max-[800px]:[&:nth-child(n+3)]:border-t max-[800px]:[&:nth-child(3)]:pl-0 max-[800px]:[&:nth-child(4)]:pl-[25px]">
           <strong className="block font-mono text-[23px] font-normal">100%</strong>
           <span className="font-mono text-[9px] tracking-[.1em] text-ink-low">SELF-CUSTODY</span>
         </div>
         <div className="border-r border-rule py-[22px] pr-[25px] last:border-r-0 [&:nth-child(n+2)]:pl-[25px] max-[800px]:[&:nth-child(2)]:border-r-0 max-[800px]:[&:nth-child(n+3)]:border-t max-[800px]:[&:nth-child(3)]:pl-0 max-[800px]:[&:nth-child(4)]:pl-[25px]">
-          <strong className="block font-mono text-[23px] font-normal">01</strong>
-          <span className="font-mono text-[9px] tracking-[.1em] text-ink-low">STACK, END TO END</span>
+          <strong className="block font-mono text-[23px] font-normal">1%</strong>
+          <span className="font-mono text-[9px] tracking-[.1em] text-ink-low">A SMALL FEE ON EACH VALIDATED PAYMENT KEEPS THE LIGHTS ON.</span>
         </div>
       </section>
 
@@ -218,11 +217,11 @@ export function Index() {
       </section>
 
       <section className={sectionPad} id="stack" aria-labelledby="stack-title">
-        <div className="mb-[70px] grid max-w-[1000px] grid-cols-2 gap-x-[70px] gap-y-6 max-[800px]:block">
+        <div className="mb-[70px] gap-y-6 max-[800px] flex flex-col">
           <div className={`col-span-full text-sats ${label}`}>02 / ONE STACK</div>
-          <h2 id="stack-title" className={sectionTitle}>Govern, pay and communicate over your Bitcoin organization.</h2>
-          <p className="max-w-[38ch] self-end text-[17px] text-ink-mid max-[800px]:mt-[25px]">
-            Four surfaces. One source of truth. Every preview below is an actual part of the app, connected to the same
+          <h2 id="stack-title" className={sectionTitle}>Govern, pay and communicate — one home for your organization.</h2>
+          <p className=" text-[17px] text-ink-mid max-[800px]:mt-[25px]">
+            Four surfaces. One source of truth. <br />Every preview below is a real part of the app, connected to the same
             keys and treasury.
           </p>
         </div>
@@ -244,7 +243,7 @@ export function Index() {
                   </div>
                 </div>
                 <div
-                  className={`border border-rule-strong bg-bg-inset p-[13px] transition-[border-color,transform] duration-150 group-hover:translate-x-[2px] group-hover:translate-y-4 group-hover:border-sats motion-reduce:transition-none motion-reduce:group-hover:transform-none max-[800px]:mt-[35px] max-[800px]:translate-y-0 max-[800px]:group-hover:translate-x-0 max-[800px]:group-hover:translate-y-0 ${
+                  className={`self-start border border-rule-strong bg-bg-inset p-[13px] shadow-[0_24px_65px_-30px_rgba(0,0,0,0.8)] transition-[border-color,transform] duration-150 group-hover:translate-x-[2px] group-hover:translate-y-4 group-hover:border-sats motion-reduce:transition-none motion-reduce:group-hover:transform-none max-[800px]:mt-[35px] max-[800px]:translate-y-0 max-[800px]:group-hover:translate-x-0 max-[800px]:group-hover:translate-y-0 ${
                     even ? "col-start-1 row-start-1" : "translate-y-[18px]"
                   }`}
                 >
@@ -252,11 +251,61 @@ export function Index() {
                     <span>{imageLabel}</span>
                     <span>BITMOOT / LIVE VIEW</span>
                   </div>
-                  <img className="block max-w-full border border-rule grayscale contrast-[1.05]" src={image} alt={`${title} preview from the BitMoot app`} />
+                  <img className="block max-w-full border border-rule" src={image} alt={`${title} preview from the BitMoot app`} />
                 </div>
               </article>
             );
           })}
+        </div>
+      </section>
+
+      <section className={sectionPad} id="how-it-works" aria-labelledby="how-title">
+        <div className="mb-[62px] grid max-w-[1000px] grid-cols-2 gap-x-[70px] gap-y-6 max-[800px]:block">
+          <div className={`col-span-full text-sats ${label}`}>03 / HOW IT WORKS</div>
+          <h2 id="how-title" className={sectionTitle}>From proposal to payout, in the open.</h2>
+          <p className="max-w-[38ch] self-end text-[17px] text-ink-mid max-[800px]:mt-[25px]">
+            Four steps. Each one signed, encrypted and verifiable by the people it concerns — no admin panel, no
+            back office.
+          </p>
+        </div>
+        <ol className="grid grid-cols-4 gap-x-[45px] gap-y-[45px] max-[1100px]:grid-cols-2 max-[640px]:grid-cols-1">
+          {[
+            ["01", "CREATE", "Start your organization", "Register with a passkey — no email, no waitlist. Your org gets its own address and a shared vault with your council as signers.", "PASSKEY → MEMBER KEY"],
+            ["02", "PROPOSE", "Draft and attach a budget", "Payments, posts or rule changes — every proposal is signed by its author and end-to-end encrypted for members only.", "SIGNED · E2E ENCRYPTED"],
+            ["03", "VOTE", "Members decide", "Each vote is signed by its member and counted against the threshold. The result is visible, auditable and final.", "THRESHOLD: M-OF-N"],
+            ["04", "SETTLE", "The vault pays out", "Passed proposals settle through the multisig — the council co-signs, and payments execute over Lightning or on-chain.", "CO-SIGNED · AUTOMATIC"],
+          ].map(([step, tag, title, copy, meta]) => (
+            <li className="border-t border-rule pt-[22px]" key={step}>
+              <div className="flex items-baseline justify-between">
+                <b className="font-mono text-[12px] font-normal text-sats">{step}</b>
+                <span className={`text-ink-low ${label9}`}>{tag}</span>
+              </div>
+              <h3 className="mt-[18px] text-[21px] font-medium leading-snug tracking-[-0.02em]">{title}</h3>
+              <p className="mt-2.5 max-w-[36ch] text-[15px] leading-[1.6] text-ink-mid">{copy}</p>
+              <code className="mt-[16px] block font-mono text-[10px] text-ink-low">{meta}</code>
+            </li>
+          ))}
+        </ol>
+
+        <div className="mt-[75px]">
+          <div className={`text-sats ${label}`}>BACKED BY NOSTR + BITCOIN</div>
+          <p className="mt-3.5 max-w-[64ch] text-[17px] leading-[1.6] text-ink-mid">
+            No server of ours can read your data, censor a vote or move a sat. Records live on Nostr — a decentralized
+            network replicated across independent servers — and the money is Bitcoin in a vault only your council can
+            open. If we disappear, your organization doesn't.
+          </p>
+          <div className="mt-[27px] grid grid-cols-3 gap-[22px] border-t border-rule pt-[18px] max-[800px]:grid-cols-1">
+            {[
+              ["IDENTITY", "One passkey becomes your member key — portable across apps, impossible for us to take away."],
+              ["GOVERNANCE", "Proposals and votes are signed events, published to several independent Nostr relays for redundancy."],
+              ["TREASURY", "Funds sit in an M-of-N multisig vault. Every movement needs the council's co-signature."],
+            ].map(([tag, copy]) => (
+              <div key={tag}>
+                <div className={`text-sats ${label11}`}>{tag}</div>
+                <p className="mt-2 max-w-[38ch] text-[14px] leading-[1.6] text-ink-mid">{copy}</p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -273,10 +322,10 @@ export function Index() {
         <div className="border-t border-rule max-[800px]:mt-[50px]">
           {[
             ["01", "You hold the keys.", "Funds live in a multisig you control. We cannot pause, freeze, or rug you. An operational wallet handles daily spending under a cap your council sets — everything else sleeps in cold storage.", "RECOVERY / CSV 30 DAYS"],
-            ["02", "Private by design.", "Proposal details and votes are end-to-end encrypted to the organization's members with NIP-44. Every org event is pinned to a member key — outsiders can shout at relays, your organization only hears its members.", "NIP-44 / E2E / MEMBER KEYS ONLY"],
-            ["03", "Stablecoin payroll is optional.", "Pay contributors in USDB so a bad week in the market does not become their problem. Volatility stays optional.", "USDB / STREAMING / LIGHTNING"],
-            ["04", "Identity travels with the member.", "Members log in once and carry their reputation across Nostr-native apps. Your community is never locked in.", "NOSTR NPUB / KIND 1 / PORTABLE"],
-            ["05", "A leak does not sink the ship.", "Rotate the wallet seed without losing your npub, proposals or feed history. The reserve vault never depended on it — and your records stay exactly where you left them.", "ROTATION / HISTORY PRESERVED"],
+            ["02", "Private by design.", "Proposal details and votes are end-to-end encrypted. Every org event is pinned to a member key — outsiders can shout, your organization only hears its members.", "E2E ENCRYPTED / MEMBER KEYS ONLY"],
+            ["03", "Stablecoin payroll is optional.", "Pay contributors in stable dollars so a bad week in the market does not become their problem. Volatility stays optional.", "USDB / STREAMING / LIGHTNING"],
+            ["04", "Identity travels with the member.", "Members log in once and carry their reputation across apps. Your community is never locked in.", "PORTABLE ID / YOUR KEYS / NO LOCK-IN"],
+            ["05", "A leak does not sink the ship.", "Rotate the wallet key without losing your identity, proposals or feed history. The reserve vault never depended on it — and your records stay exactly where you left them.", "ROTATION / HISTORY PRESERVED"],
           ].map(([number, title, copy, code]) => (
             <article className="grid grid-cols-[40px_1fr] gap-7 border-b border-rule py-[30px]" key={number}>
               <b className="font-normal font-mono text-[11px] text-sats">{number}</b>
@@ -306,8 +355,8 @@ export function Index() {
           <Link className={`${buttonPrimary} px-5 py-3.5 text-xs`} to="/auth">REGISTER YOUR DAO <span className="ml-[7px] text-sats">↗</span></Link>
           <a className={quietLink} href="/auth">Got an invite npub? Join with it <span className="ml-[5px] text-sats">→</span></a>
           <ul className="mt-2 grid gap-2.5 border-t border-rule pt-[18px] font-mono text-[10px] uppercase tracking-[.1em] text-ink-low">
-            <li>NO EMAIL, NO WAITLIST — YOUR NOSTR KEY IS THE ACCOUNT</li>
-            <li>PASSKEY, NSEC OR EXTENSION — KEYS NEVER LEAVE THE DEVICE</li>
+            <li>NO EMAIL, NO WAITLIST — YOUR KEY IS THE ACCOUNT</li>
+            <li>PASSKEY OR RECOVERY KEY — KEYS NEVER LEAVE THE DEVICE</li>
             <li>OPERATIONAL WALLET + M-OF-N RESERVE FROM DAY ONE</li>
             <li>GOVERNANCE BY VOTE — EVEN THE ORG'S OWN RULES</li>
           </ul>

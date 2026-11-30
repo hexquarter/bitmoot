@@ -885,16 +885,15 @@ export function FeedPage() {
       <div className="flex items-end justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl md:text-3xl font-serif italic">
-            Nostr <span className="text-primary">feed</span>
+            Org <span className="text-primary">feed</span>
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Compose a post, submit it for a member vote, and it publishes to Nostr when approved —
-            mentions (NIP-27), hashtags (NIP-24), threads (NIP-10), quotes (NIP-01), deletions (NIP-09).
+            Compose a post, submit it for a member vote, and it publishes when approved — mentions, hashtags, threads, quotes and deletions just work.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
           <span className={"h-1.5 w-1.5 rounded-full " + (org.loading ? "bg-[var(--yellow)]" : "bg-[var(--green)]")} />
-          {org.loading ? "SYNCING…" : "LIVE"} · {relayCount} RELAYS
+          {org.loading ? "SYNCING…" : "LIVE"} · {relayCount} SERVERS
         </div>
       </div>
 
@@ -927,7 +926,7 @@ export function FeedPage() {
                 <span className="text-sm font-medium">{composerTitle}</span>
               </div>
               <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
-                kind:37000 · encrypted for members
+                encrypted for members
               </span>
             </div>
             <div className="p-5 space-y-4">

@@ -36,7 +36,7 @@ export function OrgWalletNote({ org, compact = false }: { org: OrgState; compact
         </span>
         <span className="inline-flex items-center gap-1.5">
           <Zap className="h-3.5 w-3.5 text-[var(--yellow)]" /> {shortNpub(walletId)}
-          <CopyButton value={walletId} label="" title="Copy org npub" className="h-5 w-5 px-0" />
+          <CopyButton value={walletId} label="" title="Copy org address" className="h-5 w-5 px-0" />
         </span>
       </div>
     );
@@ -53,7 +53,7 @@ export function OrgWalletNote({ org, compact = false }: { org: OrgState; compact
             Proposals, treasury, members and payments all use this wallet — never your personal one.
           </p>
         </div>
-        <CopyButton value={walletId} label="Copy org npub" />
+        <CopyButton value={walletId} label="Copy org address" />
       </div>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         <div className="rounded-md border border-border bg-bg-elev-2/40 px-3 py-2">
@@ -76,14 +76,14 @@ export function OrgWalletNote({ org, compact = false }: { org: OrgState; compact
         </div>
         <div className="rounded-md border border-border bg-bg-elev-2/40 px-3 py-2">
           <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
-            <Zap className="h-3 w-3 text-[var(--yellow)]" /> Lightning / Spark account
+            <Zap className="h-3 w-3 text-[var(--yellow)]" /> Instant payments
           </div>
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 break-all font-mono text-[11px]">{shortNpub(walletId)}</div>
             <CopyButton
               value={walletId}
-              label="Copy npub"
-              title="Copy org npub"
+              label="Copy address"
+              title="Copy org address"
               className="h-7 shrink-0 px-2 text-[10px]"
             />
           </div>
