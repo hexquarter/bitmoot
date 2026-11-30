@@ -20,9 +20,9 @@ const productPreviews = [
 ];
 
 /** Shared micro-label style: 10px IBM Plex Mono, uppercase, wide tracking. */
-const label = "font-mono text-[10px] uppercase tracking-[.12em]";
-const label11 = "font-mono text-[10px] uppercase tracking-[.11em]";
-const label9 = "font-mono text-[9px] uppercase tracking-[.12em]";
+const label = "font-mono text-xs uppercase tracking-[.12em]";
+const label11 = "font-mono text-sm uppercase tracking-[.11em]";
+const label9 = "font-mono text-sm uppercase tracking-[.12em]";
 const labelMuted = `${label} text-ink-low`;
 const heading = "font-medium leading-[0.98] tracking-[-0.045em]";
 const sectionTitle = `text-[clamp(2.3rem,5vw,4.7rem)] ${heading}`;
@@ -91,11 +91,11 @@ export function Index() {
             Hold your own keys.<br />
             Pay in seconds.
           </h1>
-          <p className="my-7 text-[17px] leading-[1.6] text-ink-mid">
+          <p className="my-7 text-lg leading-[1.6] text-ink-mid">
             BitMoot is the operating layer for groups that govern together, hold their own keys, and move money without
             asking permission. 
           </p>
-          <p className="my-7 text-sm text-muted-foreground">
+          <p className="my-7 italic text-muted-foreground">
             Backed by Nostr and Bitcoin, proposals and votes stay
             encrypted and the record can't be edited.
           </p>
@@ -173,45 +173,43 @@ export function Index() {
       <section aria-label="BitMoot facts" className="grid grid-cols-4 border-b border-rule px-[clamp(20px,5vw,72px)] max-[800px]:grid-cols-2">
         <div className="border-r border-rule py-[22px] pr-[25px] last:border-r-0 [&:nth-child(n+2)]:pl-[25px] max-[800px]:[&:nth-child(2)]:border-r-0 max-[800px]:[&:nth-child(n+3)]:border-t max-[800px]:[&:nth-child(3)]:pl-0 max-[800px]:[&:nth-child(4)]:pl-[25px]">
           <strong className="block font-mono text-[23px] font-normal">FREE</strong>
-          <span className="font-mono text-[9px] tracking-[.1em] text-ink-low">TO USE, NO SUBSCRIPTION</span>
+          <span className="font-mono text-xs tracking-[.1em] text-ink-low">TO USE, NO SUBSCRIPTION</span>
         </div>
         <div className="border-r border-rule py-[22px] pr-[25px] last:border-r-0 [&:nth-child(n+2)]:pl-[25px] max-[800px]:[&:nth-child(2)]:border-r-0 max-[800px]:[&:nth-child(n+3)]:border-t max-[800px]:[&:nth-child(3)]:pl-0 max-[800px]:[&:nth-child(4)]:pl-[25px]">
           <strong className="block font-mono text-[23px] font-normal">SECURE</strong>
-          <span className="font-mono text-[9px] tracking-[.1em] text-ink-low">END TO END ENCRYPTED</span>
+          <span className="font-mono text-xs tracking-[.1em] text-ink-low">END TO END ENCRYPTED</span>
         </div>
         <div className="border-r border-rule py-[22px] pr-[25px] last:border-r-0 [&:nth-child(n+2)]:pl-[25px] max-[800px]:[&:nth-child(2)]:border-r-0 max-[800px]:[&:nth-child(n+3)]:border-t max-[800px]:[&:nth-child(3)]:pl-0 max-[800px]:[&:nth-child(4)]:pl-[25px]">
           <strong className="block font-mono text-[23px] font-normal">100%</strong>
-          <span className="font-mono text-[9px] tracking-[.1em] text-ink-low">SELF-CUSTODY</span>
+          <span className="font-mono text-xs tracking-[.1em] text-ink-low">SELF-CUSTODY</span>
         </div>
         <div className="border-r border-rule py-[22px] pr-[25px] last:border-r-0 [&:nth-child(n+2)]:pl-[25px] max-[800px]:[&:nth-child(2)]:border-r-0 max-[800px]:[&:nth-child(n+3)]:border-t max-[800px]:[&:nth-child(3)]:pl-0 max-[800px]:[&:nth-child(4)]:pl-[25px]">
           <strong className="block font-mono text-[23px] font-normal">1%</strong>
-          <span className="font-mono text-[9px] tracking-[.1em] text-ink-low">A SMALL FEE ON EACH VALIDATED PAYMENT KEEPS THE LIGHTS ON.</span>
+          <span className="font-mono text-xs tracking-[.1em] text-ink-low">A SMALL FEE ON EACH VALIDATED PAYMENT KEEPS THE LIGHTS ON.</span>
         </div>
       </section>
 
       <section className={sectionPad} id="use-cases" aria-labelledby="use-cases-title">
         <div className={`text-sats ${label}`}>01 / WHO IT IS FOR</div>
-        <div className="mt-8 mb-[62px] grid max-w-[900px] grid-cols-2 gap-8 max-[800px]:block">
+        <div className="mt-8 mb-[62px] flex flex-col gap-8 max-[800px]:block">
           <h2 id="use-cases-title" className={sectionTitle}>The treasury is the product.</h2>
-          <p className="max-w-[37ch] text-[17px] text-ink-mid max-[800px]:mt-[25px]">
+          <p className="text-[17px] text-ink-mid max-[800px]:mt-[25px]">
             Different groups. Same hard requirement: the people who decide should be the people who can verify and sign.
           </p>
         </div>
-        <div className="ml-[8vw] border-t border-rule max-[800px]:ml-0">
+        <div className="border-t border-rule max-[800px]:ml-0">
           {useCases.map(([number, rowLabel, copy, example]) => (
-            <a
+            <div
               className="grid min-h-[106px] grid-cols-[45px_1.15fr_1.7fr_1.2fr] items-center gap-[22px] border-b border-rule py-[15px] hover:translate-x-1 hover:border-rule-strong max-[800px]:block max-[800px]:items-start max-[800px]:py-[21px]"
-              href="#proof"
               key={number}
             >
-              <span className="font-mono text-[10px] text-sats">{number}</span>
-              <span className="font-mono text-[10px] text-ink-mid max-[800px]:mt-[5px]">{rowLabel}</span>
-              <span className="max-w-[34ch] max-[800px]:mt-[5px]">{copy}</span>
-              <span className="font-mono text-[10px] text-ink-low max-[800px]:mt-[13px]">
+              <span className="font-mono text-sm text-sats">{number}</span>
+              <span className="font-mono text-sm text-ink-mid max-[800px]:mt-[5px]">{rowLabel}</span>
+              <span className="max-[800px]:mt-[5px]">{copy}</span>
+              {/* <span className="font-mono text-sm text-ink-low max-[800px]:mt-[13px]">
                 {example}
-                <b className="float-right font-normal text-sats">↗</b>
-              </span>
-            </a>
+              </span> */}
+            </div>
           ))}
         </div>
       </section>
@@ -249,7 +247,6 @@ export function Index() {
                 >
                   <div className={`mb-3 flex justify-between text-ink-low ${label11}`}>
                     <span>{imageLabel}</span>
-                    <span>BITMOOT / LIVE VIEW</span>
                   </div>
                   <img className="block max-w-full border border-rule" src={image} alt={`${title} preview from the BitMoot app`} />
                 </div>
@@ -260,12 +257,11 @@ export function Index() {
       </section>
 
       <section className={sectionPad} id="how-it-works" aria-labelledby="how-title">
-        <div className="mb-[62px] grid max-w-[1000px] grid-cols-2 gap-x-[70px] gap-y-6 max-[800px]:block">
+        <div className="mb-[62px] flex flex-col gap-x-[70px] gap-y-6 max-[800px]:block">
           <div className={`col-span-full text-sats ${label}`}>03 / HOW IT WORKS</div>
           <h2 id="how-title" className={sectionTitle}>From proposal to payout, in the open.</h2>
-          <p className="max-w-[38ch] self-end text-[17px] text-ink-mid max-[800px]:mt-[25px]">
-            Four steps. Each one signed, encrypted and verifiable by the people it concerns — no admin panel, no
-            back office.
+          <p className="text-[17px] text-ink-mid max-[800px]:mt-[25px]">
+            Four steps. Each one signed, encrypted and verifiable by the people it concerns.
           </p>
         </div>
         <ol className="grid grid-cols-4 gap-x-[45px] gap-y-[45px] max-[1100px]:grid-cols-2 max-[640px]:grid-cols-1">
@@ -277,12 +273,12 @@ export function Index() {
           ].map(([step, tag, title, copy, meta]) => (
             <li className="border-t border-rule pt-[22px]" key={step}>
               <div className="flex items-baseline justify-between">
-                <b className="font-mono text-[12px] font-normal text-sats">{step}</b>
+                <b className="font-mono text-sm font-normal text-sats">{step}</b>
                 <span className={`text-ink-low ${label9}`}>{tag}</span>
               </div>
               <h3 className="mt-[18px] text-[21px] font-medium leading-snug tracking-[-0.02em]">{title}</h3>
               <p className="mt-2.5 max-w-[36ch] text-[15px] leading-[1.6] text-ink-mid">{copy}</p>
-              <code className="mt-[16px] block font-mono text-[10px] text-ink-low">{meta}</code>
+              <code className="mt-[16px] block font-mono text-sm text-ink-low">{meta}</code>
             </li>
           ))}
         </ol>
@@ -290,9 +286,11 @@ export function Index() {
         <div className="mt-[75px]">
           <div className={`text-sats ${label}`}>BACKED BY NOSTR + BITCOIN</div>
           <p className="mt-3.5 max-w-[64ch] text-[17px] leading-[1.6] text-ink-mid">
-            No server of ours can read your data, censor a vote or move a sat. Records live on Nostr — a decentralized
-            network replicated across independent servers — and the money is Bitcoin in a vault only your council can
-            open. If we disappear, your organization doesn't.
+            No server of ours can read your data, censor a vote or move a sat. 
+            <br /><br />
+            Records live on Nostr — a decentralized network replicated across independent servers — and the money is Bitcoin in a vault only your council can
+            open. 
+            <br />If we disappear, your organization doesn't.
           </p>
           <div className="mt-[27px] grid grid-cols-3 gap-[22px] border-t border-rule pt-[18px] max-[800px]:grid-cols-1">
             {[
@@ -328,11 +326,11 @@ export function Index() {
             ["05", "A leak does not sink the ship.", "Rotate the wallet key without losing your identity, proposals or feed history. The reserve vault never depended on it — and your records stay exactly where you left them.", "ROTATION / HISTORY PRESERVED"],
           ].map(([number, title, copy, code]) => (
             <article className="grid grid-cols-[40px_1fr] gap-7 border-b border-rule py-[30px]" key={number}>
-              <b className="font-normal font-mono text-[11px] text-sats">{number}</b>
+              <b className="font-normal font-mono text-sm text-sats">{number}</b>
               <div>
                 <h3 className="mb-[9px] text-[22px] font-medium">{title}</h3>
                 <p className="m-0 max-w-[52ch] text-base text-ink-mid">{copy}</p>
-                <code className="mt-[18px] block font-mono text-[10px] text-ink-low">{code}</code>
+                <code className="mt-[18px] block font-mono text-sm text-ink-low">{code}</code>
               </div>
             </article>
           ))}
@@ -352,8 +350,7 @@ export function Index() {
         </div>
         <div className="grid max-w-[540px] justify-items-start gap-[18px] pt-[23px] max-[800px]:pt-[45px]">
           <Link className={`${buttonPrimary} px-5 py-3.5 text-xs`} to="/auth">REGISTER YOUR DAO <span className="ml-[7px] text-sats">↗</span></Link>
-          <a className={quietLink} href="/auth">Got an invite npub? Join with it <span className="ml-[5px] text-sats">→</span></a>
-          <ul className="mt-2 grid gap-2.5 border-t border-rule pt-[18px] font-mono text-[10px] uppercase tracking-[.1em] text-ink-low">
+          <ul className="mt-2 grid gap-2.5 border-t border-rule pt-[18px] font-mono text-xs uppercase tracking-[.1em] text-ink-low">
             <li>NO EMAIL, NO WAITLIST — YOUR KEY IS THE ACCOUNT</li>
             <li>PASSKEY OR RECOVERY KEY — KEYS NEVER LEAVE THE DEVICE</li>
             <li>OPERATIONAL WALLET + M-OF-N RESERVE FROM DAY ONE</li>
