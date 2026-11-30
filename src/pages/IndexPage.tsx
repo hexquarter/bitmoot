@@ -347,8 +347,7 @@ export function Index() {
             <em className="font-serif text-sats">Keep the keys.</em>
           </h2>
           <p className="mt-[26px] max-w-[34ch] text-[17px] leading-[1.6] text-ink-mid">
-            Free to use — a small 1% fee is taken on each validated payment. No subscriptions, no custody, no seats to
-            count.
+            Free to use. No subscriptions, no custody, no seats to count.
           </p>
         </div>
         <div className="grid max-w-[540px] justify-items-start gap-[18px] pt-[23px] max-[800px]:pt-[45px]">
