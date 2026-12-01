@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.tsx";
 import { startProfileSync } from "./lib/profile";
+import { initAnalytics } from "./lib/analytics";
 import "./index.css";
 
 // GitHub Pages has no server-side SPA rewrite. public/404.html stores the
@@ -20,6 +21,9 @@ try {
 // Load the connected user's public profile (kind 0) from relay metadata as
 // soon as a session exists, on every sign-in path.
 startProfileSync();
+
+// PostHog product analytics. No-op unless VITE_POSTHOG_KEY is set.
+initAnalytics();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

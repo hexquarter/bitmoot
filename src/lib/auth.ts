@@ -6,6 +6,7 @@ import * as nip44 from "nostr-tools/nip44";
 import { entropyToMnemonic, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import type { EventTemplate, VerifiedEvent } from "nostr-tools";
+import { identifyUser, logPostHog, resetIdentity } from "./analytics";
 import { hexToBytes, toHex } from "./keys";
 
 /**
@@ -159,6 +160,17 @@ export function subscribeAuth(cb: () => void) {
 }
 
 function setSigner(signer: NostrSigner | null) {
+  const previousSigner = state.signer;
+  if (previousSigner?.pubkey !== signer?.pubkey) {
+    if (previousSigner) {
+      logPostHog("info", "Authenticated session ended");
+      resetIdentity();
+    }
+    if (signer) {
+      identifyUser(signer.pubkey, { auth_method: signer.method });
+      logPostHog("info", "Authenticated session established", { auth_method: signer.method });
+    }
+  }
   state = { signer };
   emit();
 }

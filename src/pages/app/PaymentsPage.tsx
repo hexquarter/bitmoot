@@ -18,6 +18,7 @@ import {
   type OrgBalances, type OrgTransfer,
 } from "../../lib/spark";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
+import { captureEvent } from "../../lib/analytics";
 
 function fmtSats(n: bigint | number): string {
   return Number(n).toLocaleString("en-US");
@@ -153,6 +154,7 @@ export function PaymentsPage() {
     setBusy(key);
     try {
       await fn();
+      if (key === "recv") captureEvent("invoice_created");
       toast.success(label);
       await refresh();
     } catch (e) {
@@ -204,6 +206,7 @@ export function PaymentsPage() {
         );
       }
       await recordPaymentExecution(authorized, reference);
+      captureEvent("payment_executed", { payment_method: mode });
       toast.success(label);
       if (mode === "lightning") setInvoice("");
       else if (mode === "usdb") {
@@ -227,6 +230,9 @@ export function PaymentsPage() {
     setBusy("make");
     try {
       const reference = await executeApprovedPayment(selectedApproved, org.vaultComplete);
+      captureEvent("payment_executed", {
+        payment_method: proposalPaymentMethod(selectedApproved),
+      });
       toast.success(`Payment sent · ${reference.slice(0, 16)}…`);
       await refresh();
     } catch (e) {

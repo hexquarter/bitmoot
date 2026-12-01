@@ -19,6 +19,7 @@ import {
   useAuth,
 } from "../lib/auth";
 import { Button, Card, Field, Input, inputClass } from "../components/ui";
+import { captureEvent } from "../lib/analytics";
 
 /** Passkey-first sign in. Nostr keys and seed words live under Advanced. */
 export function AuthPage() {
@@ -40,6 +41,7 @@ export function AuthPage() {
     setBusy(label);
     try {
       await fn();
+      captureEvent("authentication_completed", { auth_method: label });
       navigate("/app", { replace: true });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));

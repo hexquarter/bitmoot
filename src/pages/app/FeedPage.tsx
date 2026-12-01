@@ -54,6 +54,7 @@ import { query } from "../../lib/nostr";
 import { Avatar, Button } from "../../components/ui";
 import { NostrContent } from "../../components/NostrContent";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
+import { captureEvent } from "../../lib/analytics";
 
 type ProfilesByPubkey = Record<string, NostrProfile | undefined>;
 
@@ -710,6 +711,9 @@ export function FeedPage() {
         quoteOfId: extras.quoteOf?.id,
         replaceId: extras.editing?.id,
       });
+      captureEvent("feed_post_proposal_submitted", {
+        post_action: extras.editing ? "edit" : extras.replyTo ? "reply" : extras.quoteOf ? "quote" : "new_post",
+      });
       resetComposer();
       toast.success("Post proposal submitted — it publishes to the feed when the vote passes");
     } catch (e) {
@@ -722,6 +726,7 @@ export function FeedPage() {
   const removePost = async (post: FeedPost) => {
     try {
       await deleteFeedPost(post.id);
+      captureEvent("feed_post_retracted");
       toast.success("Post retracted (NIP-09)");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));

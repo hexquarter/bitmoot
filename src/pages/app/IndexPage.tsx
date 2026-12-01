@@ -10,6 +10,7 @@ import { profileLabel, profileSubtitle, useProfile, useProfiles } from "../../li
 import { useSettings } from "../../lib/settings";
 import { Badge, Button, Card, Field, Input, PageHeader } from "../../components/ui";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
+import { captureEvent } from "../../lib/analytics";
 
 const relationLabel = {
   council: "You're an admin",
@@ -83,6 +84,10 @@ function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
         threshold,
         councilNpubs: npubs,
       });
+      captureEvent("organization_created", {
+        approval_threshold: threshold,
+        invited_council_members: npubs.length,
+      });
       onCreated();
       reload();
       toast.success("Organization created — vault key encrypted into admin shares");
@@ -102,6 +107,7 @@ function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
     setBusy(true);
     try {
       await joinOrg(note.trim(), joinNpub.trim());
+      captureEvent("organization_join_requested");
       toast.success("Request sent — an admin will review it");
       setMode("list");
       reload();

@@ -22,6 +22,7 @@ import { explorerUiBase } from "../../lib/vault";
 import { CopyButton } from "../../components/ui";
 import { NostrContent } from "../../components/NostrContent";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
+import { captureEvent } from "../../lib/analytics";
 
 const statusStyle: Record<string, string> = {
   voting: "border-primary/30 text-primary bg-primary-dim",
@@ -134,6 +135,7 @@ function NewProposal({ onDone }: { onDone: () => void }) {
                       removeXOnly: removeKey || undefined,
                     };
         await proposeConfigChange(change);
+        captureEvent("proposal_created", { proposal_type: "config", config_action: action });
         toast.success("Governance proposal published");
         onDone();
       } catch (e) {
@@ -151,6 +153,7 @@ function NewProposal({ onDone }: { onDone: () => void }) {
           content: postContent,
           subject: postSubject.trim() || undefined,
         });
+        captureEvent("proposal_created", { proposal_type: "feed_post" });
         toast.success("Post proposal published — it goes to the feed when the vote passes");
         onDone();
       } catch (e) {
@@ -179,6 +182,10 @@ function NewProposal({ onDone }: { onDone: () => void }) {
           type === "payment" && paymentMethod === "usdb" ? Number(amount) || undefined : undefined,
         onchainAddress:
           type === "payment" && paymentMethod === "onchain" ? recipient.trim() : undefined,
+      });
+      captureEvent("proposal_created", {
+        proposal_type: type,
+        payment_method: type === "payment" ? paymentMethod : undefined,
       });
       toast.success("Proposal published");
       onDone();
@@ -449,6 +456,7 @@ function VoteButtons({ proposal, voted }: { proposal: ProposalView; voted: VoteC
     setBusy(choice);
     try {
       await castVote(proposal.id, choice);
+      captureEvent("proposal_vote_cast", { vote_choice: choice });
       toast.success(`Voted ${choice}`);
       setEditing(false);
     } catch (e) {
