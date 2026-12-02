@@ -9,7 +9,8 @@ function shortAddress(address: string): string {
 /**
  * Makes the shared org wallet explicit on every money-related screen.
  * The Bitcoin address is the taproot vault; the Lightning/Spark account is
- * derived from the same org identity, never from the signed-in member's key.
+ * the council wallet: its keys are Shamir-shared M-of-N across the council
+ * (see src/lib/council), never derived from the signed-in member's key.
  */
 export function OrgWalletNote({ org, compact = false }: { org: OrgState; compact?: boolean }) {
   if (!org.orgPubkey) return null;
@@ -19,8 +20,11 @@ export function OrgWalletNote({ org, compact = false }: { org: OrgState; compact
   if (compact) {
     return (
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-primary/20 bg-primary-dim/30 px-3 py-2 text-[11px] text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5 font-medium text-primary">
-          <Wallet className="h-3.5 w-3.5" /> Shared org wallet
+        <span
+          className="inline-flex items-center gap-1.5 font-medium text-primary"
+          title="M-of-N council wallet: every payment needs live quorum"
+        >
+          <Wallet className="h-3.5 w-3.5" /> Council wallet (M-of-N)
         </span>
         <span className="inline-flex items-center gap-1.5">
           <Bitcoin className="h-3.5 w-3.5" />

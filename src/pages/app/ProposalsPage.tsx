@@ -105,6 +105,10 @@ function NewProposal({ onDone }: { onDone: () => void }) {
   })();
 
   const submit = async () => {
+    if (dissolved && action !== "dissolve") {
+      toast.error("This organization is dissolved — it is read-only");
+      return;
+    }
     if (type === "config") {
       setBusy(true);
       try {
@@ -129,6 +133,8 @@ function NewProposal({ onDone }: { onDone: () => void }) {
                         createProposal: permCreateProposal,
                       },
                     }
+                : action === "dissolve"
+                  ? { action }
                   : {
                       action,
                       memberNpub: removeMemberNpub.trim(),
@@ -199,8 +205,15 @@ function NewProposal({ onDone }: { onDone: () => void }) {
   const inputCls =
     "w-full h-10 rounded-md border border-border bg-bg-elev-2/50 px-3 text-sm focus:outline-none focus:border-primary/60 transition";
 
+  const dissolved = Boolean(org.config?.dissolved);
   return (
     <div className="rounded-lg border border-border bg-bg-elev-1/50 p-6 space-y-4 max-w-2xl">
+      {dissolved && (
+        <div className="rounded-md border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-muted-foreground">
+          <span className="text-destructive font-medium">This organization is dissolved.</span> The record is
+          read-only: no new proposals, votes or payments. History remains on the relays.
+        </div>
+      )}
       <div className="flex items-center gap-2 font-medium"><Plus className="h-4 w-4 text-primary" /> New proposal</div>
       <div>
         <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">Title</label>
@@ -260,6 +273,7 @@ function NewProposal({ onDone }: { onDone: () => void }) {
                   ["addMember", "Add member"],
                   ["removeMember", "Remove member"],
                   ["setPermissions", "Permissions"],
+                  ["dissolve", "Dissolve org"],
                 ] as const
               ).map(([a, label]) => (
                 <button key={a} onClick={() => setAction(a)}

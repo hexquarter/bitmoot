@@ -4,9 +4,11 @@ import { toast } from "sonner";
 import {
   ArrowUpRight, ArrowDownRight, Copy, ExternalLink, Shield, Zap, Lock, Unlock, RefreshCw, Vault, Flame, Send,
 } from "lucide-react";
-import { useOrg, unlockTreasury, treasurySeed, sweepExcessToVault, updateTreasuryPolicy, advanceVaultMigration, proposeConfigChange, rotateWalletSeed, shortNpub, orgWalletSeed } from "../../lib/org";
+import { useOrg, unlockTreasury, sweepExcessToVault, updateTreasuryPolicy, advanceVaultMigration, proposeConfigChange, rotateWalletSeed } from "../../lib/org";
+import { connectActiveOrgWallet, isCouncilOrg } from "../../lib/council/session";
+import type { CouncilState } from "../../lib/council/committee";
 import {
-  connectOrgWallet, getOrgBalances, getOrgStaticDepositAddress, getOrgTransfers,
+  getOrgBalances, getOrgStaticDepositAddress, getOrgTransfers,
   getOrgLightningAddress, registerOrgLightningAddress, suggestLightningUsername, formatUsdb,
   type OrgBalances, type OrgTransfer, type OrgLightningAddress,
 } from "../../lib/spark";
@@ -67,10 +69,12 @@ export function TreasuryPage() {
   };
 
   const refresh = useCallback(async () => {
-    if (!canManage || !orgWalletSeed()) return;
+    if (!canManage) return;
     setBusy("refresh");
     try {
-      const wallet = await connectOrgWallet(org.orgPubkey!, orgWalletSeed()!);
+      // Council orgs: connects through the M-of-N session (a round opens it
+      // on demand). Legacy orgs: the seed path.
+      const wallet = await connectActiveOrgWallet();
       const [b, deposit, lnAddr, txs] = await Promise.all([
         getOrgBalances(wallet),
         getOrgStaticDepositAddress(wallet),
@@ -91,8 +95,9 @@ export function TreasuryPage() {
 
   useEffect(() => {
     // Deferred to a microtask: state updates land outside the effect commit.
-    if (org.seedUnlocked) void Promise.resolve().then(refresh);
-  }, [org.seedUnlocked, refresh]);
+    // Council orgs: a held share is enough — the session opens on demand.
+    if (org.walletReady) void Promise.resolve().then(refresh);
+  }, [org.walletReady, refresh]);
 
   const vaultAddress = org.vault?.address;
   useEffect(() => {
@@ -109,8 +114,17 @@ export function TreasuryPage() {
     if (!canManage) return;
     setBusy("unlock");
     try {
-      await unlockTreasury();
-      toast.success("Treasury unlocked");
+      if (isCouncilOrg()) {
+        const { requireSigner } = await import("../../lib/auth");
+        const { unlockCouncilTreasury, openCouncilSession } = await import("../../lib/council/session");
+        const signer = requireSigner();
+        await unlockCouncilTreasury(signer);
+        await openCouncilSession(signer);
+        toast.success("Council wallet unlocked — M-of-N session open");
+      } else {
+        await unlockTreasury();
+        toast.success("Treasury unlocked");
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -151,10 +165,10 @@ export function TreasuryPage() {
   };
 
   const registerLnAddress = async () => {
-    if (!canManage || !orgWalletSeed()) return toast.error("Unlock the treasury first");
+    if (!canManage) return toast.error("Unlock the treasury first");
     setBusy("lnaddr");
     try {
-      const wallet = await connectOrgWallet(org.orgPubkey!, orgWalletSeed()!);
+      const wallet = await connectActiveOrgWallet();
       const registered = await registerOrgLightningAddress(wallet, lnUsername);
       setLightningAddr(registered);
       toast.success(`Lightning address registered: ${registered.address}`);
@@ -165,8 +179,24 @@ export function TreasuryPage() {
     }
   };
 
+  const removeLnAddress = async () => {
+    if (!canManage) return toast.error("Unlock the treasury first");
+    setBusy("lnaddr-del");
+    try {
+      const wallet = await connectActiveOrgWallet();
+      const { deleteOrgLightningAddress } = await import("../../lib/spark");
+      await deleteOrgLightningAddress(wallet);
+      setLightningAddr(null);
+      toast.success("Lightning address removed — it no longer resolves for this wallet");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const rotate = async () => {
-    if (!canManage || !orgWalletSeed()) return toast.error("Unlock the treasury first");
+    if (!canManage) return toast.error("Unlock the treasury first");
     setBusy("rotate");
     try {
       const result = await rotateWalletSeed();
@@ -182,6 +212,28 @@ export function TreasuryPage() {
     }
   };
 
+  const usdbMovements = transfers.filter((t) => t.token === "USDB");
+  const [councilInfo, setCouncilInfo] = useState<CouncilState | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (!org.councilWallet) {
+      setCouncilInfo(null);
+      return;
+    }
+    void (async () => {
+      try {
+        const { requireSigner } = await import("../../lib/auth");
+        const { fetchCouncilState } = await import("../../lib/council/session");
+        const state = await fetchCouncilState(requireSigner().pubkey, org.orgPubkey!);
+        if (active) setCouncilInfo(state);
+      } catch {
+        if (active) setCouncilInfo(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [org.councilWallet, org.orgPubkey, org.walletReady]);
   const total = (balances?.sats ?? 0n) + (vaultBalance ?? 0n);
   const excess = balances && hotCap != null ? balances.sats - BigInt(hotCap) : 0n;
 
@@ -237,7 +289,7 @@ export function TreasuryPage() {
           </p>
         </div>
         {canManage ? (
-          org.seedUnlocked ? (
+          org.walletReady ? (
             <button
               onClick={refresh}
               disabled={busy === "refresh"}
@@ -273,19 +325,28 @@ export function TreasuryPage() {
         </div>
       )}
 
-      {canManage && !org.seedUnlocked && (
+      {org.dissolved && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/[0.06] p-5 text-sm text-muted-foreground">
+          <span className="text-destructive font-medium">This organization is dissolved.</span> The record is
+          read-only: no new proposals, votes or payments. The Lightning address no longer resolves. Balances below
+          are historical. You can remove the org from this device in Settings.
+        </div>
+      )}
+
+      {canManage && !org.walletReady && (
         <div className="rounded-lg border border-border bg-bg-elev-1/50 p-5 text-sm text-muted-foreground flex items-start gap-3">
           <Lock className="h-4 w-4 mt-0.5 text-primary shrink-0" />
           <div>
-            The treasury is locked. Unlocking fetches your encrypted key share from the network,
-            connects the org wallet locally, and keeps the key in memory only — never saved to disk.
+            {org.councilWallet
+              ? "The council wallet is locked. Unlocking verifies your M-of-N share against the council commitments, starts your device listener, and opens a spending session with live quorum — the key material stays in memory only, never saved to disk."
+              : "The treasury is locked. Unlocking fetches your encrypted key share from the network, connects the org wallet locally, and keeps the key in memory only — never saved to disk."}
           </div>
         </div>
       )}
 
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-          Total treasury · {canManage && org.seedUnlocked ? `₿ ${(Number(total) / 1e8).toFixed(4)}` : "admins only"}
+          Total treasury · {canManage && org.walletReady ? `₿ ${(Number(total) / 1e8).toFixed(4)}` : "admins only"}
         </div>
       </div>
 
@@ -299,18 +360,26 @@ export function TreasuryPage() {
           <div className="relative space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-                <Zap className="h-3.5 w-3.5 text-[var(--yellow)]" /> Operational wallet · Spark
+                <Zap className="h-3.5 w-3.5 text-[var(--yellow)]" /> Council wallet · Spark
               </div>
               <span className="rounded border border-[var(--yellow)]/40 bg-[var(--yellow)]/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[var(--yellow)]">
-                hot · instant
+                hot · instant · M-of-N
               </span>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              For frequent payments: Lightning, Spark transfers and USDB. Instant — but any single admin key
-              can spend it, so it should only ever hold the operational cap.
+              For frequent payments: Lightning, Spark transfers and USDB — instant, and
+              quorum-gated: every payment needs live approval from M council members. No seed
+              exists on any device. Hold only the operational cap; excess sweeps to the vault.
             </p>
+            {councilInfo && (
+              <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-md border border-border bg-bg-elev-2/50 px-3 py-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                <span>gen {councilInfo.generation}</span>
+                <span>{councilInfo.threshold}-of-{councilInfo.members.length} quorum</span>
+                <span>{councilInfo.members.length} members</span>
+              </div>
+            )}
             <div className="text-4xl font-mono font-semibold tracking-tight">
-              {canManage ? (org.seedUnlocked ? `₿ ${(Number(balances?.sats ?? 0n) / 1e8).toFixed(4)}` : "locked") : "—"}
+              {canManage ? (org.walletReady ? `₿ ${(Number(balances?.sats ?? 0n) / 1e8).toFixed(4)}` : "locked") : "—"}
             </div>
             <div className="text-xs text-muted-foreground font-mono">
               {balances ? `${fmtSats(balances.sats)} sats · ${formatUsdb(balances.usdb)} USDB` : "unlock to see balances"}
@@ -321,7 +390,7 @@ export function TreasuryPage() {
                 <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
                   Operational cap
                 </div>
-                {org.seedUnlocked ? (
+                {org.walletReady ? (
                   <div className="flex gap-2">
                     <input
                       value={capInput}
@@ -378,7 +447,7 @@ export function TreasuryPage() {
 
             {showReceive && (
               <div className="rounded-md border border-border bg-bg-elev-2/50 p-3 space-y-3">
-                {org.seedUnlocked ? (
+                {org.walletReady ? (
                   <>
                     <div>
                       <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
@@ -398,9 +467,18 @@ export function TreasuryPage() {
                       {lightningAddr ? (
                         <>
                           <div className="mt-1 font-mono text-[11px] break-all">{lightningAddr.address}</div>
-                          <button onClick={() => copy(lightningAddr.address)} className="mt-1 text-[11px] text-primary hover:underline flex items-center gap-1">
-                            <Copy className="h-3 w-3" /> Copy
-                          </button>
+                          <div className="mt-1 flex items-center gap-3">
+                            <button onClick={() => copy(lightningAddr.address)} className="text-[11px] text-primary hover:underline flex items-center gap-1">
+                              <Copy className="h-3 w-3" /> Copy
+                            </button>
+                            <button
+                              onClick={removeLnAddress}
+                              disabled={busy === "lnaddr-del"}
+                              className="text-[11px] text-destructive hover:underline flex items-center gap-1 disabled:opacity-50"
+                            >
+                              {busy === "lnaddr-del" ? "Removing…" : "Remove address"}
+                            </button>
+                          </div>
                         </>
                       ) : (
                         <div className="mt-1.5 flex gap-2">
@@ -525,7 +603,8 @@ export function TreasuryPage() {
         </div>
       </div>
 
-      {retiredVaults.length > 0 && (
+      {retiredVaults.length > 0 &&
+        retiredVaults.some((r) => retiredBalances[r.address] !== 0n) && (
         <div className="rounded-lg border border-[var(--yellow)]/30 bg-[var(--yellow)]/[0.04] p-5 space-y-3">
           <div className="flex items-center gap-2 font-medium text-sm">
             <Flame className="h-4 w-4 text-[var(--yellow)]" />
@@ -571,10 +650,10 @@ export function TreasuryPage() {
         </div>
       )}
 
-      {canManage && (
+      {canManage && !org.councilWallet && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/[0.04] p-5 space-y-3">
           <div className="flex items-center gap-2 font-medium text-sm">
-            <Flame className="h-4 w-4 text-destructive" /> Rotate the wallet key
+            <Flame className="h-4 w-4 text-destructive" /> Rotate the wallet seed (legacy wallet)
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
             If a seed share was leaked or compromised: rotation generates a brand-new Spark wallet seed, re-publishes
@@ -615,17 +694,49 @@ export function TreasuryPage() {
         </div>
       )}
 
+      {usdbMovements.length > 0 && (
+        <div className="rounded-lg border border-border bg-bg-elev-1/50">
+          <div className="px-5 py-4 border-b border-border flex items-center justify-between">
+            <div className="font-medium">USDB movements</div>
+            <div className="text-[11px] font-mono text-muted-foreground">
+              balance {balances ? `${formatUsdb(balances.usdb)} USDB` : "—"}
+            </div>
+          </div>
+          <div className="divide-y divide-border">
+            {usdbMovements.map((t) => {
+              const isOut = t.direction === "OUTGOING";
+              return (
+                <div key={t.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-bg-elev-2/40 transition">
+                  <div className={"h-8 w-8 rounded-full flex items-center justify-center " + (isOut ? "bg-primary/15 text-primary" : "bg-[var(--green)]/15 text-[var(--green)]")}>
+                    {isOut ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-medium">{isOut ? "USDB paid" : "USDB received"}</div>
+                    <div className="text-[11px] text-muted-foreground font-mono">
+                      {t.status} · {t.createdAt ? new Date(t.createdAt * 1000).toLocaleString() : ""}
+                    </div>
+                  </div>
+                  <div className="text-right text-sm font-mono font-medium">
+                    {isOut ? "−" : "+"}{t.usdbAmount} USDB
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="rounded-lg border border-border bg-bg-elev-1/50">
         <div className="px-5 py-4 border-b border-border flex items-center justify-between">
           <div className="font-medium">Operational wallet activity</div>
-          <div className="text-[11px] font-mono text-muted-foreground">recent Spark transfers</div>
+          <div className="text-[11px] font-mono text-muted-foreground">Spark · Lightning · USDB</div>
         </div>
         <div className="divide-y divide-border">
           {transfers.length === 0 && (
             <div className="px-5 py-6 text-sm text-muted-foreground">
               {!canManage
                 ? "Transfers are visible to administrators."
-                : org.seedUnlocked
+                : org.walletReady
                   ? "No transfers yet."
                   : "Unlock the treasury to see transfers."}
             </div>
@@ -644,7 +755,13 @@ export function TreasuryPage() {
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-sm font-mono font-medium">{t.amount > 0n ? `${fmtSats(t.amount)} sats` : "—"}</div>
+                  <div className="text-sm font-mono font-medium">
+                    {t.token === "USDB"
+                      ? `${t.usdbAmount ?? "0"} USDB`
+                      : t.amount > 0n
+                        ? `${fmtSats(t.amount)} sats`
+                        : "—"}
+                  </div>
                 </div>
               </div>
             );

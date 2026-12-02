@@ -12,8 +12,9 @@ import {
   recordPaymentExecution, requireApprovedPayment, unlockTreasury, useOrg,
   type PaymentMethod, type ProposalView,
 } from "../../lib/org";
+import { connectActiveOrgWallet, isCouncilOrg } from "../../lib/council/session";
 import {
-  connectOrgWallet, createOrgLightningInvoice, getOrgBalances, getOrgTransfers,
+  createOrgLightningInvoice, getOrgBalances, getOrgTransfers,
   payOrgLightningInvoice, sendUsdb, withdrawOnchain, formatUsdb,
   type OrgBalances, type OrgTransfer,
 } from "../../lib/spark";
@@ -116,9 +117,9 @@ export function PaymentsPage() {
   }, [selectedApproved?.id, mode]);
 
   const refresh = useCallback(async () => {
-    if (!canManage || !orgWalletSeed()) return;
+    if (!canManage) return;
     try {
-      const wallet = await connectOrgWallet(org.orgPubkey!, orgWalletSeed()!);
+      const wallet = await connectActiveOrgWallet();
       const [b, txs] = await Promise.all([
         getOrgBalances(wallet),
         getOrgTransfers(wallet).catch(() => []),
@@ -132,15 +133,24 @@ export function PaymentsPage() {
 
   useEffect(() => {
     // Deferred to a microtask: state updates land outside the effect commit.
-    if (org.seedUnlocked) void Promise.resolve().then(refresh);
-  }, [org.seedUnlocked, refresh]);
+    if (org.walletReady) void Promise.resolve().then(refresh);
+  }, [org.walletReady, refresh]);
 
   const unlock = async () => {
     if (!canManage) return;
     setBusy("unlock");
     try {
-      await unlockTreasury();
-      toast.success("Treasury unlocked");
+      if (isCouncilOrg()) {
+        const { requireSigner } = await import("../../lib/auth");
+        const { unlockCouncilTreasury, openCouncilSession } = await import("../../lib/council/session");
+        const s = requireSigner();
+        await unlockCouncilTreasury(s);
+        await openCouncilSession(s);
+        toast.success("Council wallet unlocked — M-of-N session open");
+      } else {
+        await unlockTreasury();
+        toast.success("Treasury unlocked");
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -150,7 +160,7 @@ export function PaymentsPage() {
 
   const run = async (key: string, label: string, fn: () => Promise<unknown>) => {
     if (!canManage) return;
-    if (!orgWalletSeed()) return toast.error("Unlock the treasury first");
+    if (!isCouncilOrg() && !orgWalletSeed()) return toast.error("Unlock the treasury first");
     setBusy(key);
     try {
       await fn();
@@ -177,7 +187,7 @@ export function PaymentsPage() {
     if (!paymentMatchesProposal(selectedApproved, { recipient, amount })) {
       return toast.error("Recipient or amount no longer matches the approved proposal");
     }
-    if (!orgWalletSeed()) return toast.error("Unlock the treasury first");
+    if (!isCouncilOrg() && !orgWalletSeed()) return toast.error("Unlock the treasury first");
     // Hot-wallet cap: large payments settle through the reserve vault instead.
     if (exceedsOperationalCap(mode === "usdb" ? null : selectedApproved.amountSats ?? amount ?? null)) {
       return toast.error(
@@ -193,7 +203,7 @@ export function PaymentsPage() {
       }
       const reference = await pay();
       try {
-        const wallet = await connectOrgWallet(org.orgPubkey!, orgWalletSeed()!);
+        const wallet = await connectActiveOrgWallet();
         await payPlatformFee(
           wallet,
           mode,
@@ -245,7 +255,7 @@ export function PaymentsPage() {
   const payInvoice = () =>
     selectedApproved &&
     runApprovedPayment("pay", "Invoice paid", invoice.trim(), undefined, async () => {
-      const wallet = await connectOrgWallet(org.orgPubkey!, orgWalletSeed()!);
+      const wallet = await connectActiveOrgWallet();
       const paid = await payOrgLightningInvoice(
         wallet,
         invoice.trim(),
@@ -257,7 +267,7 @@ export function PaymentsPage() {
 
   const createInvoice = () =>
     run("recv", "Invoice created", async () => {
-      const wallet = await connectOrgWallet(org.orgPubkey!, orgWalletSeed()!);
+      const wallet = await connectActiveOrgWallet();
       const res = await createOrgLightningInvoice(
         wallet,
         Number(recvAmount),
@@ -269,14 +279,14 @@ export function PaymentsPage() {
   const sendUsdbTx = () =>
     selectedApproved &&
     runApprovedPayment("usdb", "USDB sent", usdbAddress.trim(), Number(usdbAmount), async () => {
-      const wallet = await connectOrgWallet(org.orgPubkey!, orgWalletSeed()!);
+      const wallet = await connectActiveOrgWallet();
       return sendUsdb(wallet, usdbAddress.trim(), Number(usdbAmount));
     });
 
   const withdraw = () =>
     selectedApproved &&
     runApprovedPayment("onchain", "Withdrawal requested", btcAddress.trim(), Number(btcAmount), async () => {
-      const wallet = await connectOrgWallet(org.orgPubkey!, orgWalletSeed()!);
+      const wallet = await connectActiveOrgWallet();
       return withdrawOnchain(wallet, btcAddress.trim(), Number(btcAmount));
     });
 
@@ -290,7 +300,14 @@ export function PaymentsPage() {
           <h1 className="text-2xl md:text-3xl font-serif italic">Payments</h1>
           <p className="mt-1 text-sm text-muted-foreground">Pay contributors instantly with Lightning, send USDB for price stability, or settle large amounts on-chain.</p>
         </div>
-        {canManage && !org.seedUnlocked && (
+        {org.dissolved && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/[0.06] p-5 text-sm text-muted-foreground">
+          <span className="text-destructive font-medium">This organization is dissolved.</span> No payments can be
+          proposed, approved or executed. The record remains on the relays.
+        </div>
+      )}
+
+      {canManage && !org.walletReady && (
           <button
             onClick={unlock}
             disabled={busy === "unlock"}
@@ -373,7 +390,14 @@ export function PaymentsPage() {
         </div>
       )}
 
-      {canManage && !org.seedUnlocked && (
+      {org.dissolved && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/[0.06] p-5 text-sm text-muted-foreground">
+          <span className="text-destructive font-medium">This organization is dissolved.</span> No payments can be
+          proposed, approved or executed. The record remains on the relays.
+        </div>
+      )}
+
+      {canManage && !org.walletReady && (
         <div className="rounded-lg border border-border bg-bg-elev-1/50 p-5 text-sm text-muted-foreground flex items-start gap-3">
           <Lock className="h-4 w-4 mt-0.5 text-primary shrink-0" />
           <div>
@@ -382,7 +406,7 @@ export function PaymentsPage() {
         </div>
       )}
 
-      {canManage && org.seedUnlocked && (
+      {canManage && org.walletReady && (
         <>
           <div className="grid md:grid-cols-2 gap-4">
             <div className="rounded-lg border border-border bg-bg-elev-1/50 p-5">

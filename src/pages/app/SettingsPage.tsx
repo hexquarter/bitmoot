@@ -2,9 +2,11 @@ import { useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
 import { Link } from "react-router-dom";
-import { Shield, Radio, Key, Globe2, Trash2, Plus, Check, Copy, Bitcoin, Zap, LogOut, UserRound, Code2, Image as ImageIcon, type LucideIcon } from "lucide-react";
+import { Shield, Radio, Key, Globe2, Trash2, Plus, Check, Copy, Bitcoin, Zap, LogOut, UserRound, Code2, Flame, Image as ImageIcon, type LucideIcon } from "lucide-react";
+import { lockTreasury } from "../../lib/org";
 import { useAuth } from "../../lib/auth";
-import { lockTreasury, npubToHex, proposeConfigChange, shortNpub, useOrg, orgWalletSeed } from "../../lib/org";
+import { forgetOrg, npubToHex, purgeMyOrgEvents, proposeConfigChange, shortNpub, useOrg } from "../../lib/org";
+import type { ConfigChangeInput } from "../../lib/org";
 import { hasProfileLoaded, profileLabel, profileSubtitle, saveOrgProfile, useProfile } from "../../lib/profile";
 import { logOut } from "../../lib/session";
 import { setSettings, useSettings, DEFAULT_RELAYS, type SparkNetwork } from "../../lib/settings";
@@ -37,6 +39,9 @@ export function SettingsPage() {
   const settings = useSettings();
 
   const [orgNpub, setOrgNpub] = useState(settings.activeOrgNpub ?? "");
+  const [confirmForget, setConfirmForget] = useState(false);
+  const [confirmDissolve, setConfirmDissolve] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(false);
   const [newRelay, setNewRelay] = useState("");
   const [newBlossom, setNewBlossom] = useState("");
   const [explorer, setExplorer] = useState(settings.explorerApiBase ?? "");
@@ -109,6 +114,55 @@ export function SettingsPage() {
       toast.success("Workspace pointed at new org");
     } catch {
       toast.error("Invalid org npub");
+    }
+  };
+
+  const removeOrgFromDevice = async () => {
+    if (!org.orgNpub) return;
+    setBusy("forget");
+    try {
+      await forgetOrg(org.orgNpub);
+      setConfirmForget(false);
+      setOrgNpub("");
+      toast.success("Org removed from this device — your records on the relays are untouched");
+      navigate("/app", { replace: true });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const proposeDissolve = async () => {
+    if (!org.orgPubkey) return;
+    setBusy("dissolve-propose");
+    try {
+      const change: ConfigChangeInput = { action: "dissolve" };
+      await proposeConfigChange(change, "Dissolve this organization");
+      setConfirmDissolve(false);
+      toast.success("Dissolution proposed — it passes at M yes-votes");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const purgeMyEvents = async () => {
+    if (!org.orgNpub) return;
+    setBusy("purge");
+    try {
+      const count = await purgeMyOrgEvents(org.orgNpub);
+      setConfirmPurge(false);
+      toast.success(
+        count > 0
+          ? `Published NIP-09 deletions for ${count} of your events — relays drop them at their own pace`
+          : "Nothing authored by you was found on the queried relays",
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -469,6 +523,126 @@ export function SettingsPage() {
           Sign out
         </button>
       </Section>
+
+      {org.orgPubkey && (
+        <Section icon={Globe2} title="Danger zone" desc="Irreversible actions. Everything here requires explicit confirmation.">
+          <div className="space-y-4">
+            <div className="rounded-lg border border-[var(--yellow)]/30 bg-[var(--yellow)]/[0.04] p-4 space-y-2">
+              <div className="text-sm font-medium flex items-center gap-2">
+                <LogOut className="h-4 w-4 text-[var(--yellow)]" /> Remove this org from this device
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground-2">
+                Wipes this device's copy of the org: the identity seed share, your council wallet share, and the
+                local wallet storage. Nothing is published — the org and its Nostr record are untouched, and you can
+                re-join or re-add the org later.
+              </p>
+              {!confirmForget ? (
+                <button
+                  onClick={() => setConfirmForget(true)}
+                  disabled={busy !== null}
+                  className="h-9 px-3 rounded-md border border-[var(--yellow)]/40 text-xs font-medium text-[var(--yellow)] flex items-center gap-2 hover:bg-[var(--yellow)]/10 transition disabled:opacity-50"
+                >
+                  Remove org from device…
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    onClick={removeOrgFromDevice}
+                    disabled={busy === "forget"}
+                    className="h-9 px-3 rounded-md bg-[var(--yellow)] text-black text-xs font-medium hover:opacity-90 transition disabled:opacity-50"
+                  >
+                    {busy === "forget" ? "Removing…" : "Confirm removal"}
+                  </button>
+                  <button onClick={() => setConfirmForget(false)} className="text-xs text-muted-foreground hover:text-foreground">
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {org.myRole === "admin" && !org.dissolved && (
+              <div className="rounded-lg border border-destructive/30 bg-destructive/[0.04] p-4 space-y-2">
+                <div className="text-sm font-medium flex items-center gap-2">
+                  <Flame className="h-4 w-4 text-destructive" /> Dissolve this organization
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground-2">
+                  Governance-level ending: a dissolution proposal passes at the same M-of-N threshold, and execution
+                  refuses while the wallet still holds funds — pay or sweep them out via proposals first. Once
+                  executed the org is read-only forever: no new proposals, votes, payments or members. The Nostr
+                  record remains as history.
+                </p>
+                {!confirmDissolve ? (
+                  <button
+                    onClick={() => setConfirmDissolve(true)}
+                    disabled={busy !== null}
+                    className="h-9 px-3 rounded-md border border-destructive/40 text-xs font-medium text-destructive flex items-center gap-2 hover:bg-destructive/10 transition disabled:opacity-50"
+                  >
+                    Propose dissolution…
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      onClick={proposeDissolve}
+                      disabled={busy === "dissolve-propose"}
+                      className="h-9 px-3 rounded-md bg-destructive text-white text-xs font-medium hover:opacity-90 transition disabled:opacity-50"
+                    >
+                      {busy === "dissolve-propose" ? "Proposing…" : "Confirm — propose dissolution"}
+                    </button>
+                    <button onClick={() => setConfirmDissolve(false)} className="text-xs text-muted-foreground hover:text-foreground">
+                      Cancel
+                    </button>
+                    <span className="text-[11px] text-[var(--yellow)]">
+                      Passes at {org.config?.threshold}-of-{org.config?.council.length} · then execute with an empty wallet
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="rounded-lg border border-border bg-bg-elev-2/50 p-4 space-y-2">
+              <div className="text-sm font-medium flex items-center gap-2">
+                <Trash2 className="h-4 w-4 text-muted-foreground" /> Delete my events from the relays (NIP-09)
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground-2">
+                Publishes deletion requests for everything signed by YOUR key on this org — your proposals, votes,
+                payment responses, share deliveries and feed posts. NIP-09 deletions are honored by authors, so this
+                is the only way your events leave the relays; each member runs their own. Relays drop them at their
+                own pace.
+              </p>
+              {!confirmPurge ? (
+                <button
+                  onClick={() => setConfirmPurge(true)}
+                  disabled={busy !== null}
+                  className="h-9 px-3 rounded-md border border-border text-xs font-medium text-muted-foreground hover:text-foreground hover:border-border-bright transition disabled:opacity-50"
+                >
+                  Delete my events…
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    onClick={purgeMyEvents}
+                    disabled={busy === "purge"}
+                    className="h-9 px-3 rounded-md bg-primary text-primary-foreground text-xs font-medium hover:opacity-90 transition disabled:opacity-50"
+                  >
+                    {busy === "purge" ? "Publishing deletions…" : "Confirm — publish NIP-09 deletions"}
+                  </button>
+                  <button onClick={() => setConfirmPurge(false)} className="text-xs text-muted-foreground hover:text-foreground">
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {org.dissolved && (
+              <div className="rounded-lg border border-destructive/30 bg-destructive/[0.04] p-4 text-xs text-muted-foreground-2">
+                This organization is <span className="text-destructive font-medium">dissolved</span>
+                {org.config?.dissolvedAt ? ` (executed ${new Date(org.config.dissolvedAt * 1000).toLocaleString()})` : ""} —
+                read-only forever. You can remove it from this device above.
+              </div>
+            )}
+          </div>
+        </Section>
+      )}
     </div>
   );
 }
