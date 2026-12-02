@@ -5,9 +5,11 @@ import { getSettings } from "./settings";
 /**
  * Org wallet service backed by Breez SDK Nodeless (Spark + Lightning).
  *
- * Every council member initializes the same wallet from the org seed they
- * decrypt from their NIP-44 wallet share. The storage directory is derived
- * from that seed, so members and orgs never mix local wallet state.
+ * Council orgs (default for new orgs) connect through the M-of-N council
+ * signer: every fund-moving operation needs live quorum over Nostr. Legacy
+ * orgs keep the seed path (same wallet seed decrypted from the NIP-44
+ * wallet share). The storage directory is derived per org, so members and
+ * orgs never mix local wallet state.
  */
 
 /** USDB token identifier on Spark mainnet (6 decimals). */
@@ -65,6 +67,43 @@ export async function disconnectOrgWallet(): Promise<void> {
  * is derived from its own seed — deliberately separate from the org identity
  * seed — so it can be rotated without touching the org's npub or history.
  */
+export interface CouncilConnectOptions {
+  /** The M-of-N council signer bound to this device's session. */
+  sparkSigner: unknown;
+  /** The Breez-layer signer over the session's identity material. */
+  breezSigner: unknown;
+  /** Storage namespace for the council wallet. */
+  storageDir: string;
+}
+
+/**
+ * Connects a COUNCIL org wallet: no seed exists on this device — signing is
+ * delegated to the committee signer, whose fund-moving operations open
+ * M-of-N quorum rounds over Nostr.
+ */
+export async function connectCouncilOrgWallet(
+  orgPubkey: string,
+  options: CouncilConnectOptions,
+): Promise<BreezSdk> {
+  const { network } = getSettings();
+  const breezApiKey = import.meta.env.VITE_BREEZ_API_KEY?.trim();
+  const key = `council:${network}:${orgPubkey}`;
+  if (cachedWallet && cachedKey === key) return cachedWallet;
+
+  const breez = await loadBreez();
+  const config = breez.defaultConfig(network === "MAINNET" ? "mainnet" : "regtest");
+  if (breezApiKey) config.apiKey = breezApiKey;
+
+  const builder = breez.SdkBuilder.newWithSigner(
+    config,
+    options.breezSigner as never,
+    options.sparkSigner as never,
+  );
+  cachedWallet = await (await builder.withDefaultStorage(options.storageDir)).build();
+  cachedKey = key;
+  return cachedWallet;
+}
+
 export async function connectOrgWallet(orgPubkey: string, walletSeed: string): Promise<BreezSdk> {
   const { network } = getSettings();
   const breezApiKey = import.meta.env.VITE_BREEZ_API_KEY?.trim();
@@ -82,6 +121,35 @@ export async function connectOrgWallet(orgPubkey: string, walletSeed: string): P
   cachedWallet = await withStorage.build();
   cachedKey = key;
   return cachedWallet;
+}
+
+/**
+ * Best-effort local wallet storage cleanup for an org: disconnects the
+ * cached wallet and deletes the SDK's local databases (IndexedDB on web,
+ * directories under the storage root in Node). Keys are gone anyway after
+ * removal — this clears the leftover state.
+ */
+export async function deleteOrgWalletStorage(orgPubkey: string): Promise<void> {
+  await disconnectOrgWallet();
+  const prefixes = [`bitmoot-${orgPubkey.slice(0, 16)}`, `bitmoot-council-${orgPubkey.slice(0, 16)}`];
+  try {
+    if (typeof indexedDB !== "undefined" && indexedDB.databases) {
+      const databases = await indexedDB.databases();
+      for (const db of databases) {
+        const name = db.name ?? "";
+        if (prefixes.some((p) => name.startsWith(p))) {
+          await new Promise<void>((resolve) => {
+            const req = indexedDB.deleteDatabase(name);
+            req.onsuccess = () => resolve();
+            req.onerror = () => resolve();
+            req.onblocked = () => resolve();
+          });
+        }
+      }
+    }
+  } catch {
+    /* best effort: the keys are already gone, leftover state is inert */
+  }
 }
 
 export interface OrgBalances {
@@ -145,6 +213,15 @@ export async function registerOrgLightningAddress(
     description: "BitMoot treasury",
   });
   return { address: info.lightningAddress, username: info.username };
+}
+
+/**
+ * Deletes the org's Lightning address association (LUD-16). Used when an org
+ * is dissolved or deliberately detaches its address — after this the address
+ * stops resolving for the wallet.
+ */
+export async function deleteOrgLightningAddress(wallet: BreezSdk): Promise<void> {
+  await wallet.deleteLightningAddress();
 }
 
 export async function createOrgLightningInvoice(
@@ -268,18 +345,28 @@ export interface OrgTransfer {
   amount: bigint;
   direction: "INCOMING" | "OUTGOING";
   createdAt: number;
+  /** "USDB" for stablecoin movements, "token" for other BTKN transfers. */
+  token: string | null;
+  /** The USDB-formatted amount for stablecoin movements. */
+  usdbAmount: string | null;
 }
 
 export async function getOrgTransfers(wallet: BreezSdk, limit = 25): Promise<OrgTransfer[]> {
   const res = await wallet.listPayments({ limit, sortAscending: false });
-  return res.payments.map((payment) => ({
-    id: payment.id,
-    type: payment.method,
-    status: payment.status,
-    amount: payment.amount,
-    direction: payment.paymentType === "receive" ? "INCOMING" : "OUTGOING",
-    createdAt: payment.timestamp,
-  }));
+  return res.payments.map((payment) => {
+    const tokenDetails = payment.details?.type === "token" ? payment.details : null;
+    const isUsdb = tokenDetails?.metadata?.identifier === USDB_TOKEN_ID;
+    return {
+      id: payment.id,
+      type: payment.method,
+      status: payment.status,
+      amount: payment.amount,
+      direction: payment.paymentType === "receive" ? "INCOMING" : "OUTGOING",
+      createdAt: payment.timestamp,
+      token: tokenDetails ? (isUsdb ? "USDB" : "token") : null,
+      usdbAmount: isUsdb ? formatUsdb(payment.amount) : null,
+    };
+  });
 }
 
 /** Format a USDB bigint amount for display (6 decimals). */

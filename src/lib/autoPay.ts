@@ -22,6 +22,14 @@ import {
   type ProposalView,
 } from "./org";
 import { payPlatformFee } from "./fees";
+import {
+  isCouncilOrg,
+  councilSessionActive,
+  setCouncilPaymentContext,
+  clearCouncilPaymentContext,
+  connectActiveOrgWallet,
+} from "./council/session.ts";
+import { getOrgState } from "./org.ts";
 import { Kind, query } from "./nostr";
 import {
   connectOrgWallet,
@@ -87,7 +95,15 @@ export async function executeApprovedPayment(
   proposal: ProposalView,
   vaultComplete = false,
 ): Promise<string> {
-  if (!isOrgAdmin()) throw new Error("Only organization administrators can make payments");
+  if (getOrgState().config?.dissolved) {
+    throw new Error("This organization is dissolved — it is read-only");
+  }
+  // Council orgs: any member device with an open session may coordinate the
+  // payment — the M-of-N round is the authority. The proposal match below
+  // still binds the payment to passed governance.
+  if (!isCouncilOrg() && !isOrgAdmin()) {
+    throw new Error("Only organization administrators can make payments");
+  }
   if (!proposal.passed || proposal.executed || proposal.type !== "payment") {
     throw new Error("This payment is not approved and waiting");
   }
@@ -109,6 +125,17 @@ export async function executeApprovedPayment(
   if (authorized.id !== proposal.id) {
     throw new Error("This payment is covered by a different approved proposal");
   }
+  // Bind the in-flight payment to its proposal: every member device in the
+  // quorum round independently verifies this against passed governance.
+  if (isCouncilOrg()) {
+    setCouncilPaymentContext({
+      proposalId: proposal.id,
+      method,
+      recipient,
+      amountSats: proposal.amountSats ?? null,
+      amountUsd: proposal.amountUsd ?? null,
+    });
+  }
   // Hot-wallet cap: large payments must settle through the reserve vault.
   if (exceedsOperationalCap(proposal.amountSats ?? null)) {
     throw new Error(
@@ -117,8 +144,14 @@ export async function executeApprovedPayment(
   }
 
   await assertNotExecuted(proposal.id);
-  if (!orgWalletSeed()) await unlockTreasury();
-  const wallet = await connectOrgWallet(getActiveOrgPubkey()!, orgWalletSeed()!);
+  // Council orgs: connect through the open session (the quorum is the
+  // wallet). Legacy orgs: unlock the seed first.
+  const wallet = isCouncilOrg()
+    ? await connectActiveOrgWallet()
+    : await (async () => {
+        if (!orgWalletSeed()) await unlockTreasury();
+        return connectOrgWallet(getActiveOrgPubkey()!, orgWalletSeed()!);
+      })();
 
   let reference: string;
   let feeAmountSats = proposal.amountSats ?? null;
@@ -137,6 +170,7 @@ export async function executeApprovedPayment(
     reference = await withdrawOnchain(wallet, recipient, Number(amount));
   }
 
+  clearCouncilPaymentContext();
   // The payment itself already succeeded, so record it even if the fee fails.
   let feeError: unknown;
   try {
@@ -186,7 +220,12 @@ export function useAutoSubmitPayments(): void {
   const org = useOrg();
 
   useEffect(() => {
-    if (org.loading || !org.config || org.myRole !== "admin") return;
+    if (org.loading || !org.config || org.config.dissolved) return;
+    // Council orgs: any member device with an open session coordinates the
+    // quorum-gated payment — the authority comes from the round, not from
+    // the coordinating key. Legacy orgs: administrators only.
+    const canCoordinate = isCouncilOrg() ? councilSessionActive() : org.myRole === "admin";
+    if (!canCoordinate) return;
     const threshold = org.config.threshold;
 
     void Promise.resolve().then(async () => {

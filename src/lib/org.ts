@@ -105,6 +105,10 @@ export interface OrgConfig {
   hotCapSats?: number;
   /** Vaults replaced by a signer-set/threshold change; their balance is migratable. */
   retiredVaults?: RetiredVault[];
+  /** Set when the org is dissolved: read-only forever, no new proposals or payments. */
+  dissolved?: boolean;
+  /** Dissolution timestamp, for the tombstone record. */
+  dissolvedAt?: number;
   /** Who may write content and proposals. Absent = defaults (admins post, members propose). */
   permissions?: Partial<OrgPermissions>;
   createdAt: number;
@@ -304,8 +308,19 @@ export interface OrgState {
   activity: OrgActivityItem[];
   loading: boolean;
   seedUnlocked: boolean;
+  /** True once a passed dissolution has been executed: the org is read-only. */
+  dissolved: boolean;
+  /** True when the org runs the M-of-N council wallet (no seed on devices). */
+  councilWallet: boolean;
+  /** True when this device can use the wallet (share held / session open). */
+  walletReady: boolean;
   /** Role of the current signer; null until an org is loaded. */
   myRole: OrgRole | null;
+}
+
+function resetState(): void {
+  state = { ...EMPTY_STATE, loading: false };
+  emit();
 }
 
 const EMPTY_STATE: OrgState = {
@@ -322,6 +337,9 @@ const EMPTY_STATE: OrgState = {
   activity: [],
   loading: false,
   seedUnlocked: false,
+  dissolved: false,
+  councilWallet: false,
+  walletReady: false,
   myRole: null,
 };
 
@@ -377,6 +395,11 @@ function subscribeStore(cb: () => void) {
 
 export function useOrg(): OrgState {
   return useSyncExternalStore(subscribeStore, () => state, () => state);
+}
+
+/** The current org state outside React. */
+export function getOrgState(): OrgState {
+  return state;
 }
 
 /** Decrypt an encrypted governance payload for the current signer, then refresh state. */
@@ -768,6 +791,11 @@ function rebuild() {
     activity: activity.slice(0, 200),
     loading: false,
     seedUnlocked: myRole === "admin" && store.seed !== null,
+    dissolved: Boolean(config?.dissolved),
+    councilWallet: councilWalletIsOrg(),
+    walletReady: myRole === "admin" && store.seed !== null
+      ? true
+      : councilWalletIsOrg(),
     myRole,
   };
   emit();
@@ -982,6 +1010,18 @@ async function requireVaultSigner(): Promise<void> {
   const xOnly = await myVaultXOnly();
   if (!config.vaultSigners.includes(xOnly)) {
     throw new Error("Your vault signer key is not part of this org's vault");
+  }
+}
+
+/** True when the active org's wallet has a council share held on this device. */
+function councilWalletIsOrg(): boolean {
+  const orgPubkey = state.orgPubkey;
+  if (!orgPubkey) return false;
+  try {
+    const raw = localStorage.getItem(`bitmoot.council.v1:${orgPubkey}`);
+    return raw !== null;
+  } catch {
+    return false;
   }
 }
 
@@ -1349,6 +1389,24 @@ export async function createOrg(opts: CreateOrgOptions): Promise<CreatedOrg> {
   store.seed = seed;
   store.walletSeed = walletSeed;
   ensureSubscribed();
+
+  // Stand up the M-of-N council wallet (the operational Spark wallet). The
+  // mnemonic is generated and destroyed inside the module: M members' shares
+  // are the only way to reconstruct it.
+  try {
+    const { createCouncilTreasury } = await import("./council/session.ts");
+    await createCouncilTreasury(
+      signer,
+      orgPubkey,
+      council,
+      Math.max(2, Math.min(config.threshold, council.length)),
+    );
+  } catch (error) {
+    // Non-fatal: the org works with the legacy two-tier treasury until a
+    // council wallet is created (Settings → Treasury).
+    console.warn("[bitmoot] council treasury creation deferred:", error);
+  }
+
   // The seeds never leave this module in plain text: they were encrypted into
   // a share for each admin above and stay in memory only for signing.
   return { orgNpub };
@@ -1441,6 +1499,104 @@ export function getActiveOrgPubkey(): string | null {
   return state.orgPubkey;
 }
 
+/**
+ * NIP-09 purge of everything THIS member authored for an org: proposals,
+ * votes, executions, quorum-round requests/responses, rotation
+ * commitments/deliveries, share envelopes they created, and their org feed
+ * posts. Share material (30084/30086/30088) is the priority — encrypted
+ * Shamir shares should never outlive the org.
+ *
+ * NIP-09 deletions are honored by authors only, so each member purges their
+ * own events; the record shrinks to what other members authored.
+ */
+export async function purgeMyOrgEvents(orgNpub: string): Promise<number> {
+  const orgPubkey = npubToHex(orgNpub.trim());
+  const signer = requireSigner();
+  const me = signer.pubkey;
+  const addr = orgAddress(orgPubkey);
+
+  const kinds = [37000, 30052, 9705, 30083, 30084, 30085, 30086, 30088, 30079, 1];
+  const ids: string[] = [];
+  const addressables: string[] = [];
+  let deleted = 0;
+  for (const kind of kinds) {
+    const filters: Record<number, Record<string, string[]>> = {
+      // org-tagged feed posts
+      1: { "#a": [addr] },
+      // share envelopes are d-tagged per recipient
+      30079: { "#p": [me] },
+      30088: { "#p": [me] },
+      // rotation deliveries to me
+      30086: { "#p": [me] },
+    };
+    const filter = { kinds: [kind], authors: [me], ...(filters[kind] ?? {}) };
+    const events = await query(filter, 8_000);
+    for (const ev of events) {
+      if (ids.includes(ev.id)) continue;
+      ids.push(ev.id);
+      // Addressable events are deleted by `a` tag as well, per NIP-09.
+      const d = tagValue(ev, "d");
+      if (d !== undefined) addressables.push(`${kind}:${me}:${d}`);
+    }
+  }
+
+  // Group by kind for readable delete events.
+  const byKind = new Map<number, string[]>();
+  for (const id of ids) {
+    const event = store.events.get(id);
+    if (!event) continue;
+    const list = byKind.get(event.kind) ?? [];
+    list.push(id);
+    byKind.set(event.kind, list);
+  }
+  for (const [kind, list] of byKind) {
+    if (!list.length) continue;
+    const tags: string[][] = list.map((id) => ["e", id]);
+    for (const a of addressables) {
+      if (a.startsWith(`${kind}:`)) tags.push(["a", a]);
+    }
+    const ev = await signAsMe({
+      kind: Kind.Delete,
+      created_at: now(),
+      tags,
+      content: `org purge: my ${kind} events for this organization`,
+    });
+    await publish(ev);
+    ingest(ev);
+    deleted += list.length;
+  }
+  return deleted;
+}
+
+/**
+ * Removes an org from THIS device: locks and disconnects the wallet, wipes
+ * this device's key material (org seed share, council wallet share, wallet
+ * storage) and detaches the workspace. Nothing is published — the org's
+ * Nostr record and the other members are untouched. A council member who
+ * wants the org GONE for everyone uses the dissolve proposal instead.
+ */
+export async function forgetOrg(orgNpub: string): Promise<void> {
+  const orgPubkey = npubToHex(orgNpub.trim());
+  // Stop the wallet + session for this org (only if it is the active one —
+  // the app tracks a single workspace, but be safe either way).
+  if (state.orgPubkey === orgPubkey) {
+    lockTreasury();
+  }
+  const { forgetCouncilShare } = await import("./council/session");
+  forgetCouncilShare(orgPubkey);
+  const { deleteOrgWalletStorage } = await import("./spark");
+  await deleteOrgWalletStorage(orgPubkey);
+  if (state.orgPubkey === orgPubkey) {
+    // Forget the in-memory event cache and detatch the workspace.
+    store.events.clear();
+    store.byKindAuthorD.clear();
+    store.seed = null;
+    store.walletSeed = null;
+    setSettings({ activeOrgNpub: undefined });
+    resetState();
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Two-tier treasury: operational (Spark) vs reserve (L1 multisig)
 // ---------------------------------------------------------------------------
@@ -1472,6 +1628,7 @@ export async function updateTreasuryPolicy(hotCapSats: number): Promise<void> {
  * cooperative Spark→L1 exit paying the multisig vault address.
  */
 export async function sweepExcessToVault(): Promise<{ sweptSats: number; reference: string } | null> {
+  if (state.config?.dissolved) throw new Error("This organization is dissolved — it is read-only");
   requireAdmin();
   const orgPubkey = state.orgPubkey!;
   const walletSeed = orgWalletSeed();
@@ -1565,6 +1722,7 @@ export async function rotateWalletSeed(): Promise<WalletRotationResult> {
 
 /** Approve a join request: send them a seed share and extend the council + vault. */
 export async function approveMember(memberPubkey: string): Promise<void> {
+  if (state.config?.dissolved) throw new Error("This organization is dissolved — no new members");
   return addMemberInternal(memberPubkey);
 }
 
@@ -1600,6 +1758,7 @@ export async function addVaultSignerKey(xOnly: string): Promise<void> {
  */
 async function addMemberInternal(memberPubkey: string, providedXOnly?: string): Promise<void> {
   requireAdmin();
+  if (state.config?.dissolved) throw new Error("This organization is dissolved — no new members");
   const { seed, orgSk, orgPubkey } = requireSeed();
   const config = state.config;
   if (!config) throw new Error("Org config not loaded yet");
@@ -1695,7 +1854,15 @@ export interface OrgPermissions {
 
 /** A governance change to the org configuration, applied after its proposal passes. */
 export interface ConfigChangeInput {
-  action: "setThreshold" | "addSigner" | "removeSigner" | "addMember" | "removeMember" | "setPermissions" | "setOrgProfile";
+  action:
+    | "setThreshold"
+    | "addSigner"
+    | "removeSigner"
+    | "addMember"
+    | "removeMember"
+    | "setPermissions"
+    | "setOrgProfile"
+    | "dissolve";
   /** setThreshold: the new M value. */
   threshold?: number;
   /** addSigner / removeSigner: the x-only key. */
@@ -1772,6 +1939,9 @@ export function configChangeSummary(change: ConfigChangeInput): string {
   if (change.action === "setOrgProfile") {
     return `Update the org's Nostr profile${change.orgProfile?.name ? ` (${change.orgProfile.name})` : ""}`;
   }
+  if (change.action === "dissolve") {
+    return "Dissolve the organization — read-only after the final execution";
+  }
   return `Add member ${change.memberNpub?.slice(0, 16) ?? ""}…`;
 }
 
@@ -1789,6 +1959,11 @@ function configChangeTitle(change: ConfigChangeInput): string {
 function validateConfigChange(change: ConfigChangeInput): void {
   const config = state.config;
   if (!config) throw new Error("Org config not loaded yet");
+  if (config.dissolved) throw new Error("This organization is dissolved — its configuration is final");
+  if (change.action === "dissolve") {
+    if (config.dissolved) throw new Error("This organization is already dissolved");
+    return;
+  }
   if (change.action === "setThreshold") {
     const t = change.threshold;
     if (t == null || !Number.isInteger(t) || t < 1) {
@@ -1953,6 +2128,10 @@ export function canExecuteConfigChange(proposal: ProposalView): boolean {
  */
 export async function executeConfigChange(proposal: ProposalView): Promise<string> {
   requireAdmin();
+  if (state.config?.dissolved && proposal.configChange?.action !== "dissolve") {
+    throw new Error("This organization is dissolved — it is read-only");
+  }
+  const signer = requireSigner();
   const { orgSk, orgPubkey } = requireSeed();
   const config = state.config;
   if (!config) throw new Error("Org config not loaded yet");
@@ -2002,6 +2181,58 @@ export async function executeConfigChange(proposal: ProposalView): Promise<strin
     await publishOrgConfig(updated, orgSk, addr, config);
   } else if (change.action === "setOrgProfile") {
     await publishOrgProfile(change.orgProfile ?? {}, orgSk, orgPubkey);
+  } else if (change.action === "dissolve") {
+    // Dissolution requires an empty wallet: funds are governed, so they must
+    // have been paid out or swept by proposals before the org can end.
+    const wallet = await (async () => {
+      if (councilWalletIsOrg()) {
+        const { connectActiveOrgWallet } = await import("./council/session");
+        return connectActiveOrgWallet();
+      }
+      if (!orgWalletSeed()) await unlockTreasury();
+      return connectOrgWallet(orgPubkey, orgWalletSeed()!);
+    })();
+    const balances = await getOrgBalances(wallet);
+    if (balances.sats > 0n || balances.usdb > 0n) {
+      throw new Error(
+        `The wallet still holds ${balances.sats} sats and ${balances.usdb} sats-worth of USDB — pay them out or sweep to the vault via proposals before dissolving`,
+      );
+    }
+    // The Lightning address association dies with the org: after this, the
+    // address no longer resolves. Non-fatal — the tombstone matters more.
+    try {
+      const { deleteOrgLightningAddress } = await import("./spark");
+      await deleteOrgLightningAddress(wallet);
+    } catch (error) {
+      console.warn("[bitmoot] lightning address deletion skipped:", error);
+    }
+    // NIP-09 delete the org-seed share envelopes (30079): they carry the org
+    // identity seed and are authored by the org key the executor holds.
+    try {
+      const shareEvents = await query(
+        { kinds: [Kind.WalletShare], authors: [orgPubkey] },
+        8_000,
+      );
+      if (shareEvents.length) {
+        const ev = await signAsMe({
+          kind: Kind.Delete,
+          created_at: now(),
+          tags: shareEvents.map((e) => ["e", e.id]),
+          content: "org dissolved: wallet share envelopes removed",
+        });
+        await publish(ev);
+        ingest(ev);
+      }
+    } catch (error) {
+      console.warn("[bitmoot] wallet share deletion skipped:", error);
+    }
+    const updated: OrgConfig = {
+      ...config,
+      dissolved: true,
+      dissolvedAt: Math.floor(Date.now() / 1000),
+    };
+    await publishOrgConfig(updated, orgSk, addr, config);
+    lockTreasury();
   } else {
     const updated: OrgConfig = { ...config, threshold: change.threshold! };
     await publishOrgConfig(updated, orgSk, addr, config);
@@ -2015,12 +2246,34 @@ export async function executeConfigChange(proposal: ProposalView): Promise<strin
   });
   await publish(ev);
   ingest(ev);
+
+  // Council changes rotate the M-of-N wallet: the resharing ceremony drops
+  // removed members' shares from the next generation, so they can no longer
+  // confirm or send. Requires the new threshold of member devices online.
+  if (["addMember", "removeMember", "threshold"].includes(change.action)) {
+    try {
+      const { rotateCouncilForConfigChange } = await import("./council/session.ts");
+      const nextConfig = state.config;
+      if (nextConfig) {
+        await rotateCouncilForConfigChange(signer, {
+          council: nextConfig.council,
+          threshold: Math.max(2, Math.min(nextConfig.threshold, nextConfig.council.length)),
+        });
+      }
+    } catch (error) {
+      console.warn(
+        "[bitmoot] council rotation pending (needs enough members online):",
+        error,
+      );
+    }
+  }
   return configChangeSummary(change);
 }
 
 export async function createProposal(input: ProposalInput): Promise<void> {
   const orgPubkey = state.orgPubkey;
   if (!orgPubkey) throw new Error("No active org");
+  if (state.config?.dissolved) throw new Error("This organization is dissolved — it is read-only");
   requireMember();
   if (!canCreateProposal()) {
     throw new Error("Creating proposals is restricted to administrators");
@@ -2043,6 +2296,7 @@ export async function createProposal(input: ProposalInput): Promise<void> {
 export async function castVote(proposalId: string, choice: VoteChoice): Promise<void> {
   const orgPubkey = state.orgPubkey;
   if (!orgPubkey) throw new Error("No active org");
+  if (state.config?.dissolved) throw new Error("This organization is dissolved — it is read-only");
   requireMember();
   const encrypted = await encryptedGovernancePayload({ choice });
   const ev = await signAsMe({
@@ -2266,6 +2520,7 @@ async function resolvePostReference(id: string): Promise<FeedPost> {
  * When the payload edits an existing note, the original is retracted (NIP-09).
  */
 export async function executeFeedPost(proposal: ProposalView): Promise<string> {
+  if (state.config?.dissolved) throw new Error("This organization is dissolved — it is read-only");
   const orgPubkey = state.orgPubkey;
   if (!orgPubkey) throw new Error("No active org");
   if (proposal.type !== "feedPost") throw new Error("This is not a feed-post proposal");
@@ -2560,6 +2815,7 @@ function psbtHasSigFrom(psbtBase64: string, xOnly: string): boolean {
 
 /** Step 3: combine all collected signatures, broadcast, and record execution. */
 export async function executeVaultSpend(proposal: ProposalView): Promise<string> {  const orgPubkey = state.orgPubkey;
+  if (state.config?.dissolved) throw new Error("This organization is dissolved — it is read-only");
   if (!orgPubkey) throw new Error("No active org");
   const config = state.config;
   const vault = state.vault;

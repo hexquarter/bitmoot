@@ -1,0 +1,723 @@
+import type { Event } from "nostr-tools";
+import { Kind, publishTo, query, relays, tagValue } from "../nostr.ts";
+import type { NostrSigner } from "../auth.ts";
+import {
+  getActiveOrgPubkey,
+  approvedPaymentProposals,
+  paymentMatchesProposal,
+  proposalPaymentMethod,
+} from "../org.ts";
+import type { PaymentMethod } from "../org.ts";
+import {
+  commitmentsFromState,
+  pointToHex,
+  type CouncilState,
+  type QuorumContext,
+} from "./committee.ts";
+import {
+  canonicalSeed,
+  scalarFromBytes,
+  scalarToBytes,
+  splitWithCommitments,
+  verifyShare,
+  type SeedShare,
+} from "./shamir.ts";
+import { deriveAccountSecret, pubkeyOf } from "./keys.ts";
+import {
+  NostrCouncilTransport,
+  startCouncilMemberListener,
+  type CouncilCoordinatorBinding,
+} from "./nostr-transport.ts";
+import {
+  adjustShareForEvenY,
+  identitySchnorrRound,
+  participantKeyFromCommitments,
+} from "./threshold-schnorr.ts";
+
+/**
+ * The app-level council wallet: creation, member unlock, spending sessions,
+ * and the governance policy that binds every quorum round to a passed
+ * proposal.
+ *
+ * Layout of trust:
+ *  - The seed is Shamir-shared M-of-N across the council (kind 30082 config,
+ *    kind 30088 encrypted share envelopes). Any key derivation or FROST
+ *    signature needs M live member devices.
+ *  - The identity secret is Shamir-shared separately (same M). A spending
+ *    session reconstructs it in memory only — never persisted — because the
+ *    Breez SDK's ECDSA handshake and transfer-package signatures cannot be
+ *    thresholded. Token (USDB) movements are Schnorr signatures, and those
+ *    ARE thresholded: they run as M-of-N rounds over the identity shares
+ *    (`threshold-schnorr.ts`), so no session — and no member — can move USDB
+ *    alone.
+ */
+
+const SHARE_KIND = 30088;
+const CONFIG_D = "council";
+
+// ─── org session state ─────────────────────────────────────────────────────
+
+interface StoredShare {
+  generation: number;
+  index: number;
+  v1: string;
+  v2: string;
+  identityShare: string;
+}
+
+const STORAGE_PREFIX = "bitmoot.council.v1";
+
+function storageKey(orgPubkey: string): string {
+  return `${STORAGE_PREFIX}:${orgPubkey}`;
+}
+
+function loadStoredShare(orgPubkey: string): StoredShare | null {
+  try {
+    const raw = localStorage.getItem(storageKey(orgPubkey));
+    return raw ? (JSON.parse(raw) as StoredShare) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredShare(orgPubkey: string, share: StoredShare): void {
+  localStorage.setItem(storageKey(orgPubkey), JSON.stringify(share));
+}
+
+// ─── creation ──────────────────────────────────────────────────────────────
+
+export interface CouncilTreasuryInfo {
+  state: CouncilState;
+}
+
+/**
+ * Creates the org's council wallet: a fresh mnemonic, Shamir-split M-of-N
+ * across the org council, published as a CouncilConfig plus one encrypted
+ * share envelope per member. The mnemonic is destroyed here — the wallet is
+ * recoverable only by M members' live devices.
+ */
+export async function createCouncilTreasury(
+  signer: NostrSigner,
+  orgPubkey: string,
+  councilPubkeys: string[],
+  threshold: number,
+): Promise<CouncilTreasuryInfo> {
+  if (councilPubkeys.length < 2) throw new Error("A council wallet needs at least two members");
+  if (threshold < 2 || threshold > councilPubkeys.length) {
+    throw new Error("The council threshold must be between 2 and the member count");
+  }
+  const { generateMnemonic } = await import("@scure/bip39");
+  const { wordlist } = await import("@scure/bip39/wordlists/english.js");
+  const mnemonic = generateMnemonic(wordlist, 256);
+  const seed = canonicalSeed(await (await import("@scure/bip39")).mnemonicToSeed(mnemonic));
+
+  const network = "MAINNET";
+  const accountNumber = 1;
+  const indices = councilPubkeys.map((_, i) => i + 1);
+  const { shares, commitments } = splitWithCommitments(seed, threshold, indices);
+
+  // The identity secret is Shamir-shared independently (same M-of-N), for
+  // threshold-Schnorr token movements and session reconstruction.
+  const identitySecret = deriveAccountSecret(seed, { network, accountNumber }, 0);
+  const identityPubkey = pubkeyOf(identitySecret);
+  const identitySplit = splitWithCommitments(
+    // A 64-byte input for the splitter: the secret twice; only the first
+    // half is the shared secret.
+    new Uint8Array([...identitySecret, ...identitySecret]),
+    threshold,
+    indices,
+  );
+
+  const state: CouncilState = {
+    version: 1,
+    generation: 1,
+    threshold,
+    members: councilPubkeys.map((npub, i) => ({ npub, index: indices[i] })),
+    commitments: {
+      c1: commitments.c1.map(pointToHex),
+      c2: commitments.c2.map(pointToHex),
+    },
+    identityCommitments: {
+      c1: identitySplit.commitments.c1.map(pointToHex),
+      c2: identitySplit.commitments.c2.map(pointToHex),
+    },
+    identityPubkey: pointToHex(identityPubkey),
+    identityChainCode: pointToHex(crypto.getRandomValues(new Uint8Array(32))),
+    createdAt: Math.floor(Date.now() / 1000),
+  };
+
+  const configEvent = await signer.signEvent({
+    kind: Kind.CouncilConfig,
+    created_at: state.createdAt,
+    tags: [["d", CONFIG_D], ["a", `30078:${orgPubkey}:bitmoot`]],
+    content: JSON.stringify(state),
+  });
+  await publishTo(relays(), configEvent);
+
+  // One encrypted envelope per member: seed share + identity share.
+  for (let i = 0; i < councilPubkeys.length; i++) {
+    const recipient = councilPubkeys[i];
+    const share = shares[i];
+    const identityShare = identitySplit.shares[i].v1;
+    const payload = JSON.stringify({
+      v: 1,
+      generation: state.generation,
+      index: share.index,
+      v1: hex(share.v1),
+      v2: hex(share.v2),
+      identityShare: hex(identityShare),
+    } satisfies SharePayload);
+    const encrypted = await signer.nip44EncryptTo(recipient, payload);
+    const event = await signer.signEvent({
+      kind: SHARE_KIND,
+      created_at: state.createdAt,
+      tags: [["d", `${CONFIG_D}:${recipient}`], ["p", recipient]],
+      content: encrypted,
+    });
+    await publishTo(relays(), event);
+  }
+
+  // The creator keeps their own share immediately (they are a council member).
+  const myIndex = councilPubkeys.indexOf(signer.pubkey);
+  if (myIndex >= 0) {
+    saveStoredShare(orgPubkey, {
+      generation: state.generation,
+      index: shares[myIndex].index,
+      v1: hex(shares[myIndex].v1),
+      v2: hex(shares[myIndex].v2),
+      identityShare: hex(identitySplit.shares[myIndex].v1),
+    });
+  }
+  // The mnemonic is deliberately dropped: M members' shares are the wallet.
+  return { state };
+}
+
+interface SharePayload {
+  v: 1;
+  generation: number;
+  index: number;
+  v1: string;
+  v2: string;
+  identityShare: string;
+}
+
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function unhex(value: string): Uint8Array {
+  const out = new Uint8Array(value.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(value.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+// ─── state tracking ────────────────────────────────────────────────────────
+
+/** Fetches the org's latest CouncilConfig, or null when this is a legacy org. */
+export async function fetchCouncilState(
+  signerPubkey: string,
+  orgPubkey: string,
+): Promise<CouncilState | null> {
+  const events = await query(
+    { kinds: [Kind.CouncilConfig], "#d": [CONFIG_D] },
+    6_000,
+  );
+  const states = events
+    .map((e) => {
+      try {
+        return JSON.parse(e.content) as CouncilState;
+      } catch {
+        return null;
+      }
+    })
+    .filter((s): s is CouncilState => Boolean(s?.threshold && s.members?.length))
+    .sort((a, b) => b.generation - a.generation || b.createdAt - a.createdAt);
+  void signerPubkey;
+  void orgPubkey;
+  return states[0] ?? null;
+}
+
+export function isCouncilOrg(): boolean {
+  const orgPubkey = getActiveOrgPubkey();
+  if (!orgPubkey) return false;
+  const stored = loadStoredShare(orgPubkey);
+  return stored !== null;
+}
+
+// ─── member unlock ─────────────────────────────────────────────────────────
+
+export interface CouncilSession {
+  state: CouncilState;
+  seedShare: SeedShare;
+  identityShare: Uint8Array;
+  /** The identity secret, in memory only, once a session is open. */
+  identitySecret: Uint8Array | null;
+  stopListener: (() => void) | null;
+}
+
+let session: CouncilSession | null = null;
+
+/** True when this device holds a council share for the active org. */
+export function councilShareHeld(): boolean {
+  const orgPubkey = getActiveOrgPubkey();
+  return Boolean(orgPubkey && loadStoredShare(orgPubkey));
+}
+
+/** True when this device has an open spending session. */
+export function councilSessionActive(): boolean {
+  return session !== null && session.identitySecret !== null;
+}
+
+/**
+ * Unlocks the council wallet for this member: fetches the latest config,
+ * fetches + stores this member's encrypted share, and starts the device's
+ * member listener (share rounds under the governance policy).
+ */
+export async function unlockCouncilTreasury(signer: NostrSigner): Promise<void> {
+  const orgPubkey = getActiveOrgPubkey();
+  if (!orgPubkey) throw new Error("No active org");
+  const state = await fetchCouncilState(signer.pubkey, orgPubkey);
+  if (!state) throw new Error("This org has no council wallet");
+
+  let stored = loadStoredShare(orgPubkey);
+  if (!stored || stored.generation < state.generation) {
+    // Fetch our (possibly re-shared) envelope for the current generation.
+    const events = await query(
+      { kinds: [SHARE_KIND], "#d": [`${CONFIG_D}:${signer.pubkey}`] },
+      6_000,
+    );
+    events.sort((a, b) => b.created_at - a.created_at);
+    let decrypted: SharePayload | null = null;
+    for (const event of events) {
+      try {
+        const payload = JSON.parse(
+          await signer.nip44DecryptFrom(event.pubkey, event.content),
+        ) as SharePayload;
+        if (payload.v !== 1) continue;
+        decrypted = payload;
+        break;
+      } catch {
+        /* not ours for this generation */
+      }
+    }
+    if (!decrypted) throw new Error("No council share found for your key on this org");
+    stored = {
+      generation: decrypted.generation,
+      index: decrypted.index,
+      v1: decrypted.v1,
+      v2: decrypted.v2,
+      identityShare: decrypted.identityShare,
+    };
+    saveStoredShare(orgPubkey, stored);
+  }
+  if (stored.generation !== state.generation) {
+    throw new Error(
+      `Your share is from generation ${stored.generation}; the council is at ${state.generation}. Ask the council to re-run rotation.`,
+    );
+  }
+  const seedShare: SeedShare = {
+    index: stored.index,
+    v1: unhex(stored.v1),
+    v2: unhex(stored.v2),
+  };
+  if (!verifyShare(seedShare, commitmentsFromState(state))) {
+    throw new Error("Your council share fails verification against the current config");
+  }
+  session = {
+    state,
+    seedShare,
+    identityShare: unhex(stored.identityShare),
+    identitySecret: null,
+    stopListener: startMemberListener(signer),
+  };
+}
+
+/** Stops the member listener and clears any in-memory session material. */
+export function lockCouncilSession(): void {
+  session?.stopListener?.();
+  session = null;
+}
+
+/** True when this device participates as a council member right now. */
+export function councilSession(): CouncilSession | null {
+  return session;
+}
+
+/**
+ * Removes this device's council wallet material for an org: the session
+ * (in-memory key material), the stored share, and the listener. The org's
+ * Nostr record and the other members are untouched.
+ */
+export function forgetCouncilShare(orgPubkey: string): void {
+  if (session) {
+    session.stopListener?.();
+    session = null;
+  }
+  try {
+    localStorage.removeItem(`${STORAGE_PREFIX}:${orgPubkey}`);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/**
+ * The org wallet's readiness gate for the UI: council orgs need a share
+ * held (a session opens on demand); legacy orgs need the seed unlocked.
+ */
+export async function ensureOrgWalletReady(): Promise<void> {
+  if (isCouncilOrg()) {
+    if (!session) {
+      const { requireSigner } = await import("../auth.ts");
+      await unlockCouncilTreasury(requireSigner());
+    }
+    return;
+  }
+  const { orgWalletSeed, unlockTreasury } = await import("../org.ts");
+  if (!orgWalletSeed()) await unlockTreasury();
+}
+
+// ─── governance policy ─────────────────────────────────────────────────────
+
+interface PaymentContext {
+  proposalId?: string;
+  method?: string;
+  recipient?: string;
+  amount?: number;
+}
+
+function parsePaymentContext(detail?: string): PaymentContext | null {
+  if (!detail) return null;
+  try {
+    const parsed = JSON.parse(detail) as PaymentContext;
+    return parsed.proposalId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The member device's governance check: a round that moves funds counts only
+ * when a PASSED, UNEXECUTED payment proposal covers exactly this payment.
+ * Members re-verify from their own org state — the coordinator cannot steer.
+ */
+export function verifyPaymentContext(detail: string | undefined): boolean {
+  const payment = parsePaymentContext(detail);
+  if (!payment) return false;
+  const proposals = approvedPaymentProposals();
+  const proposal = proposals.find((p) => p.id === payment.proposalId);
+  if (!proposal) return false;
+  if (!paymentMatchesProposal(proposal, {
+    recipient: payment.recipient,
+    amount: payment.amount,
+  })) {
+    return false;
+  }
+  if (payment.method && payment.method !== proposalPaymentMethod(proposal)) return false;
+  return true;
+}
+
+/** The ops a member device approves without a proposal (session + derivation). */
+const DERIVATION_OPS = new Set([
+  "open_session",
+  "derive_leaf_key",
+  "derive_static_deposit_key",
+  "sign_frost",
+]);
+
+function memberPolicy(context: QuorumContext, state: CouncilState): boolean {
+  if (context.op === "open_session") return true;
+  // Threshold-Schnorr phases for token movements: the commit phase carries
+  // the payment context directly; the signing phase carries it in
+  // `governance` (the nonce commitments are protocol, not governance). The
+  // signing request's detail is the phase JSON, so unwrap it either way.
+  if (
+    context.op === "token_transfer" ||
+    context.op === "identity_commit" ||
+    context.op === "identity_sign"
+  ) {
+    try {
+      const phase = JSON.parse(context.detail ?? "{}") as { phase?: string; governance?: string };
+      if (phase.phase === "sign") return verifyPaymentContext(phase.governance);
+      return verifyPaymentContext(context.detail);
+    } catch {
+      return verifyPaymentContext(context.detail);
+    }
+  }
+  if (DERIVATION_OPS.has(context.op)) return true;
+  if (context.op === "prepare_transfer") return verifyPaymentContext(context.detail);
+  void state;
+  return false;
+}
+
+// ─── member listener wiring ────────────────────────────────────────────────
+
+function startMemberListener(signer: NostrSigner): () => void {
+  const orgPubkey = getActiveOrgPubkey();
+  const stored = orgPubkey ? loadStoredShare(orgPubkey) : null;
+  if (!session || !stored) return () => {};
+
+  const identityPubkey = unhex(session.state.identityPubkey ?? "");
+
+  return startCouncilMemberListener({
+    signer: {
+      pubkey: signer.pubkey,
+      signEvent: signer.signEvent.bind(signer),
+      nip44EncryptTo: signer.nip44EncryptTo.bind(signer),
+      nip44DecryptFrom: signer.nip44DecryptFrom.bind(signer),
+    },
+    state: () => session?.state ?? {
+      version: 1,
+      generation: 0,
+      threshold: 0,
+      members: [],
+      commitments: { c1: [], c2: [] },
+      createdAt: 0,
+    },
+    share: () => session?.seedShare ?? { index: 0, v1: new Uint8Array(32), v2: new Uint8Array(32) },
+    policy: memberPolicy,
+    identity: {
+      pubkeyY: identityPubkey,
+      shareRaw: unhex(stored.identityShare),
+      shareEvenY: adjustShareForEvenY(unhex(stored.identityShare), identityPubkey),
+    },
+  });
+}
+
+// ─── spending session ──────────────────────────────────────────────────────
+
+/**
+ * Opens this device's spending session: an M-of-N "open_session" round
+ * reconstructs the identity secret in memory (never persisted). The device
+ * can then coordinate payments (any council member can) while fund-moving
+ * leaf operations stay per-op quorum gated.
+ */
+export async function openCouncilSession(signer: NostrSigner): Promise<void> {
+  if (!session) throw new Error("Unlock the council wallet first");
+  if (session.identitySecret) return;
+  const orgPubkey = getActiveOrgPubkey();
+  if (!orgPubkey) throw new Error("No active org");
+  const state = await fetchCouncilState(signer.pubkey, orgPubkey);
+  if (state && state.generation !== session.state.generation) {
+    throw new Error("The council rotated; unlock the wallet again");
+  }
+
+  const transport = councilTransportFor(signer, session.state);
+  const shares = await transport.collectIdentityShares(
+    {
+      op: "open_session",
+      detail: session.state.members.find((m) => m.npub === signer.pubkey)?.npub,
+      need: session.state.threshold,
+    },
+    session.state,
+  );
+  const secret = reconstructIdentitySecret(shares, session.state);
+  if (!secret) throw new Error("Identity reconstruction failed");
+  // Sanity: the reconstructed secret matches the wallet's identity pubkey.
+  if (hex(pubkeyOf(secret)) !== session.state.identityPubkey) {
+    throw new Error("Reconstructed identity does not match the council config");
+  }
+  session.identitySecret = secret;
+}
+
+/**
+ * The identity secret for this open session, or null. ECDSA (the Breez
+ * handshake, transfer-package signatures) signs with it directly; token
+ * movements go through the threshold round instead.
+ */
+export function sessionIdentitySecret(): Uint8Array | null {
+  return session?.identitySecret ?? null;
+}
+
+function reconstructIdentitySecret(
+  shares: { index: number; share: Uint8Array }[],
+  state: CouncilState,
+): Uint8Array | null {
+  if (shares.length < state.threshold) return null;
+  const xs = shares.map((s) => BigInt(s.index));
+  const lambdas = lagrangeAtZero(xs);
+  let acc = 0n;
+  for (let i = 0; i < shares.length; i++) {
+    acc = mod(acc + scalarFromBytes(shares[i].share) * lambdas[i]);
+  }
+  return scalarToBytes(acc);
+}
+
+function mod(v: bigint): bigint {
+  return ((v % CURVE_N) + CURVE_N) % CURVE_N;
+}
+
+import { CURVE_N, lagrangeCoefficients } from "./shamir.ts";
+function lagrangeAtZero(xs: bigint[]): bigint[] {
+  return lagrangeCoefficients(0n, xs);
+}
+
+// ─── transport ─────────────────────────────────────────────────────────────
+
+/** The coordinator-side transport bound to this device + the org's relays. */
+export function councilTransportFor(signer: NostrSigner, state: CouncilState): NostrCouncilTransport {
+  const binding: CouncilCoordinatorBinding = {
+    signer: {
+      pubkey: signer.pubkey,
+      signEvent: signer.signEvent.bind(signer),
+      nip44DecryptFrom: signer.nip44DecryptFrom.bind(signer),
+    },
+    state,
+  };
+  return new NostrCouncilTransport(binding, { relayUrls: relays() });
+}
+
+// ─── wallet connection (council path) ──────────────────────────────────────
+
+/**
+ * Connects the ACTIVE org's wallet through the right path: council orgs go
+ * through the M-of-N signer (this device's open session + quorum rounds);
+ * legacy orgs keep the seed path.
+ */
+export async function connectActiveOrgWallet(): Promise<import("@breeztech/breez-sdk-spark/web").BreezSdk> {
+  const orgPubkey = getActiveOrgPubkey();
+  if (!orgPubkey) throw new Error("No active org");
+  const { requireSigner } = await import("../auth.ts");
+  const signer = requireSigner();
+  if (!isCouncilOrg()) {
+    const { connectOrgWallet } = await import("../spark.ts");
+    const { orgWalletSeed } = await import("../org.ts");
+    const seed = orgWalletSeed();
+    if (!seed) throw new Error("Unlock the treasury first");
+    return connectOrgWallet(orgPubkey, seed);
+  }
+  const current = session;
+  if (!current) throw new Error("Unlock the council wallet first");
+  if (!current.identitySecret) await openCouncilSession(signer);
+  const state = current.state;
+  const transport = councilTransportFor(signer, state);
+  const { CommitteeSparkSigner } = await import("./signer.ts");
+  const { createCouncilBreezSigner } = await import("./breez-signer.ts");
+
+  const identityPubkey = unhex(state.identityPubkey ?? "");
+  const participants = new Map<number, Uint8Array>();
+  for (const member of state.members) {
+    const key = state.identityCommitments
+      ? participantKeyFromCommitments(state.identityCommitments, member.index, identityPubkey)
+      : null;
+    if (key) participants.set(member.index, key);
+  }
+  const sparkSigner = new CommitteeSparkSigner({
+    config: { network: "MAINNET", accountNumber: 1 },
+    transport,
+    identitySecret: current.identitySecret,
+    threshold: state.threshold,
+    identityRound: (message, context) =>
+      identitySchnorrRound(transport, context, identityPubkey, participants, message, state.threshold),
+    identityContext: () => councilIdentityContext("token_transfer"),
+  });
+  const breezSigner = createCouncilBreezSigner({
+    identitySecret: current.identitySecret,
+    identityChainCode: unhex(state.identityChainCode ?? ""),
+  });
+  const { connectCouncilOrgWallet } = await import("../spark.ts");
+  return connectCouncilOrgWallet(orgPubkey, {
+    sparkSigner,
+    breezSigner,
+    storageDir: `bitmoot-council-${orgPubkey.slice(0, 16)}`,
+  });
+}
+
+// ─── payment context (set by the coordinator before executing a payment) ──
+
+let activePaymentContext: string | null = null;
+
+/**
+ * Binds the in-flight payment to its proposal: quorum rounds opened while
+ * this is set carry the proposal id, so every member device independently
+ * verifies the payment against passed governance.
+ */
+export function setCouncilPaymentContext(context: {
+  proposalId: string;
+  method: PaymentMethod | "onchain";
+  recipient?: string;
+  amountSats?: number | null;
+  amountUsd?: number | null;
+}): void {
+  activePaymentContext = JSON.stringify({
+    proposalId: context.proposalId,
+    method: context.method,
+    recipient: context.recipient,
+    amount: context.amountUsd ?? context.amountSats ?? undefined,
+  });
+}
+
+export function councilPaymentContext(): QuorumContext {
+  return {
+    op: "prepare_transfer",
+    detail: activePaymentContext ?? undefined,
+  };
+}
+
+export function councilIdentityContext(op: "token_transfer"): QuorumContext {
+  return { op, detail: activePaymentContext ?? undefined };
+}
+
+export function clearCouncilPaymentContext(): void {
+  activePaymentContext = null;
+}
+
+// ─── rotation trigger ──────────────────────────────────────────────────────
+
+/**
+ * Runs the rotation ceremony for a council membership change. Called after a
+ * passed config change altered the org's council or threshold. Requires the
+ * current threshold of member devices to be online; the ceremony is
+ * idempotent per generation.
+ */
+export async function rotateCouncilForConfigChange(
+  signer: NostrSigner,
+  change: { council: string[]; threshold: number },
+): Promise<CouncilState | null> {
+  const orgPubkey = getActiveOrgPubkey();
+  if (!orgPubkey) throw new Error("No active org");
+  const current = await fetchCouncilState(signer.pubkey, orgPubkey);
+  if (!current) return null;
+  const { announceCouncilRotation, finalizeCouncilRotation } = await import("./reshare-nostr.ts");
+  const available = change.council;
+  const leaving = current.members
+    .map((m) => m.npub)
+    .filter((n) => !change.council.includes(n));
+  const joining = change.council.filter((n) => !current.members.some((m) => m.npub === n));
+  if (!leaving.length && !joining.length && change.threshold === current.threshold) {
+    return current;
+  }
+  const relayUrls = relays();
+  const plan = await announceCouncilRotation(
+    { signer: signerAsDeviceSigner(signer) },
+    current,
+    { leave: leaving, join: joining, threshold: change.threshold },
+    available,
+    relayUrls,
+  );
+  const next = await finalizeCouncilRotation(
+    { signer: signerAsDeviceSigner(signer) },
+    current,
+    plan,
+    { timeoutMs: 90_000, relayUrls },
+  );
+  // Adopt the new generation on this device (the others adopt from the
+  // config event; a fresh unlock picks up the new share envelope).
+  if (session) {
+    const mine = next.members.find((m) => m.npub === signer.pubkey);
+    if (!mine) {
+      lockCouncilSession();
+    }
+  }
+  return next;
+}
+
+function signerAsDeviceSigner(signer: NostrSigner) {
+  return {
+    pubkey: signer.pubkey,
+    signEvent: signer.signEvent.bind(signer),
+    nip44EncryptTo: signer.nip44EncryptTo.bind(signer),
+    nip44DecryptFrom: signer.nip44DecryptFrom.bind(signer),
+  };
+}
+
+export { tagValue, type Event };
