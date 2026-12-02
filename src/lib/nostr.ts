@@ -1,6 +1,6 @@
 import { SimplePool } from "nostr-tools";
 import type { Event, EventTemplate, Filter, VerifiedEvent } from "nostr-tools";
-import { getSettings } from "./settings";
+import { getSettings } from "./settings.ts";
 
 /**
  * Nostr transport layer.
@@ -27,6 +27,18 @@ export const Kind = {
   WalletShare: 30079,
   VaultSigner: 30080,
   PsbtCosign: 30081,
+  /** Council wallet config: threshold, member set, share commitments, generation. */
+  CouncilConfig: 30082,
+  /** Coordinator → members: a round needs M contributions (op + context). */
+  CouncilRequest: 30083,
+  /** Member → coordinator: NIP-44 encrypted share contribution for a request. */
+  CouncilResponse: 30084,
+  /** Rotation: a contributor's public polynomial commitments for a ceremony. */
+  CouncilReshareCommitment: 30085,
+  /** Rotation: NIP-44 encrypted polynomial delivery to one new member. */
+  CouncilReshareDelivery: 30086,
+  /** Rotation: a new member's confirmation that their share verifies. */
+  CouncilReshareAck: 30087,
   Proposal: 37000,
   Vote: 30052,
   Execution: 9705,
@@ -49,7 +61,12 @@ export function relays(): string[] {
 
 /** Publish an event to all configured relays. Resolves when at least one relay accepts it. */
 export async function publish(event: Event): Promise<void> {
-  const results = getPool().publish(relays(), event, { maxWait: 8000 });
+  await publishTo(relays(), event);
+}
+
+/** Publish to an explicit relay list (used by the council transport). */
+export async function publishTo(relayUrls: string[], event: Event): Promise<void> {
+  const results = getPool().publish(relayUrls, event, { maxWait: 8000 });
   const settled = await Promise.allSettled(results);
   const ok = settled.some((r) => r.status === "fulfilled");
   if (!ok) throw new Error("Failed to publish to any relay");

@@ -153,6 +153,17 @@ function subscribe(cb: () => void) {
   return () => listeners.delete(cb);
 }
 
+/** The signed-in signer outside React, or null. */
+export function getSigner(): NostrSigner | null {
+  return state.signer;
+}
+
+/** The signed-in signer outside React, or throws. */
+export function requireSigner(): NostrSigner {
+  if (!state.signer) throw new Error("Sign in first");
+  return state.signer;
+}
+
 /** Subscribe to sign-in/sign-out changes outside of React. */
 export function subscribeAuth(cb: () => void) {
   listeners.add(cb);
