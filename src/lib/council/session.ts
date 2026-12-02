@@ -585,6 +585,12 @@ export async function connectActiveOrgWallet(): Promise<import("@breeztech/breez
     if (!seed) throw new Error("Unlock the treasury first");
     return connectOrgWallet(orgPubkey, seed);
   }
+  // Auto-unlock: a member holding a share never needs a manual unlock — the
+  // share verifies locally, the session round opens on demand, and settlement
+  // then runs without further interaction.
+  if (!session && councilShareHeld()) {
+    await unlockCouncilTreasury(signer);
+  }
   const current = session;
   if (!current) throw new Error("Unlock the council wallet first");
   if (!current.identitySecret) await openCouncilSession(signer);

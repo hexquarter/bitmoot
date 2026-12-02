@@ -265,7 +265,9 @@ const SECTIONS: Section[] = [
     title: "Payment settlement flow",
     body: (
       <>
-        <p>When a payment proposal passes, any member device with an open session coordinates:</p>
+        <p>When a payment proposal passes, settlement is automatic: any member
+        device holding wallet material coordinates the round (council orgs
+        auto-open the session on demand). Manual buttons are fallbacks only:</p>
         <ol className="ml-5 list-decimal space-y-1.5">
           <li>guards re-checked — not executed, hot cap, details match the proposal;</li>
           <li>the payment is bound to its proposal id (context travels in every round);</li>

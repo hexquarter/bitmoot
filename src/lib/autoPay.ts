@@ -24,7 +24,7 @@ import {
 import { payPlatformFee } from "./fees";
 import {
   isCouncilOrg,
-  councilSessionActive,
+  councilShareHeld,
   setCouncilPaymentContext,
   clearCouncilPaymentContext,
   connectActiveOrgWallet,
@@ -144,8 +144,9 @@ export async function executeApprovedPayment(
   }
 
   await assertNotExecuted(proposal.id);
-  // Council orgs: connect through the open session (the quorum is the
-  // wallet). Legacy orgs: unlock the seed first.
+  // Council orgs: connect through the wallet session — auto-unlocked from
+  // the held share, with the session round opening on demand. Legacy orgs:
+  // unlock the seed first.
   const wallet = isCouncilOrg()
     ? await connectActiveOrgWallet()
     : await (async () => {
@@ -221,11 +222,16 @@ export function useAutoSubmitPayments(): void {
 
   useEffect(() => {
     if (org.loading || !org.config || org.config.dissolved) return;
-    // Council orgs: any member device with an open session coordinates the
-    // quorum-gated payment — the authority comes from the round, not from
-    // the coordinating key. Legacy orgs: administrators only.
-    const canCoordinate = isCouncilOrg() ? councilSessionActive() : org.myRole === "admin";
-    if (!canCoordinate) return;
+    // Any member device holding wallet material coordinates automatically —
+    // council orgs open the session on demand (the M-of-N round IS the
+    // settlement authority); legacy orgs use the admin's unlocked seed.
+    // Config changes apply on admin devices (they sign with the org key).
+    const canCoordinatePayments = isCouncilOrg()
+      ? councilShareHeld()
+      : org.myRole === "admin" && org.seedUnlocked;
+    const canCoordinateConfig =
+      org.myRole === "admin" && (org.seedUnlocked || (isCouncilOrg() && councilShareHeld()));
+    if (!canCoordinatePayments && !canCoordinateConfig) return;
     const threshold = org.config.threshold;
 
     void Promise.resolve().then(async () => {
@@ -242,7 +248,7 @@ export function useAutoSubmitPayments(): void {
           if (vaultSpend) {
             const message = await autoSubmitVaultSpend(proposal, threshold);
             if (message) toast.success(message);
-          } else if (canPayDirectly(proposal, org.vaultComplete)) {
+          } else if (canCoordinatePayments && canPayDirectly(proposal, org.vaultComplete)) {
             const reference = await executeApprovedPayment(proposal, org.vaultComplete);
             toast.success(`Payment submitted automatically · ${reference.slice(0, 16)}…`);
           }
@@ -258,7 +264,7 @@ export function useAutoSubmitPayments(): void {
       // automatically too. Needs an unlocked treasury; if locked, the manual
       // "Apply change" control on the proposal stays available.
       for (const proposal of org.proposals) {
-        if (!canExecuteConfigChange(proposal)) continue;
+        if (!canCoordinateConfig || !canExecuteConfigChange(proposal)) continue;
         const key = `${proposal.id}:config`;
         if (!claim(key)) continue;
         try {
@@ -271,5 +277,5 @@ export function useAutoSubmitPayments(): void {
         }
       }
     });
-  }, [org.loading, org.config, org.myRole, org.proposals, org.vaultComplete]);
+  }, [org.loading, org.config, org.myRole, org.walletReady, org.proposals, org.vaultComplete]);
 }

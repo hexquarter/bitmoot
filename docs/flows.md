@@ -122,9 +122,12 @@ vote alone — passing only opens the settlement door.
 
 ## 6. Settlement — the quorum of approvals
 
-When a payment proposal passes, **any member device with an open wallet
-session** coordinates the settlement (`useAutoSubmitPayments` →
-`executeApprovedPayment`):
+When a payment proposal passes, settlement is **automatic**: any member
+device holding wallet material coordinates the round
+(`useAutoSubmitPayments` → `executeApprovedPayment`) — council orgs
+auto-unlock their share and open the spending session on demand, so no
+button press is needed. Manual controls remain only as a fallback when the
+automatic attempt fails (e.g. too few members online).:
 
 ```
 coordinator device                 member devices (M of them)
@@ -156,7 +159,8 @@ The settlement is M-of-N twice over: the **governance vote** (M yes votes
 made the proposal pass) and the **quorum round** (M member devices each
 independently re-verified the payment and contributed their share). A
 coordinator that lies about the context fails the round — every member
-device checks the proposal itself.
+device checks the proposal itself. No button press is part of the
+protocol: the manual controls are recovery paths, not the flow.
 
 **USDB payments** settle the same way but sign with **threshold Schnorr**
 over the identity shares (`prepareTokenTransaction` → identity_commit /
