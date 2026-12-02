@@ -72,6 +72,7 @@ export function Index() {
           <a className="text-ink-mid hover:text-ink-hi" href="#stack">The stack</a>
           <a className="text-ink-mid hover:text-ink-hi" href="#how-it-works">How it works</a>
           <a className="text-ink-mid hover:text-ink-hi" href="#self-sovereign">Self-sovereign</a>
+          <Link className="text-ink-mid hover:text-ink-hi" to="/docs">Docs</Link>
         </nav>
         <Link className={`${label} border-l border-rule-strong pl-6 text-ink-mid hover:text-ink-hi`} to="/auth">
           REGISTER YOUR DAO <span className="ml-[7px] text-sats">↗</span>

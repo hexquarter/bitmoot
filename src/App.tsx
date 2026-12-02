@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { Toaster } from 'sonner'
 import { restoreSession } from './lib/auth'
 import { Index } from './pages/IndexPage'
+import { DocsPage } from './pages/DocsPage'
 import { NotFound } from './pages/NotFoundPage'
 import { AuthPage } from './pages/AuthPage'
 import { AppPage } from './pages/AppPage'
@@ -45,6 +46,7 @@ function App() {
       <BrowserRouter basename={import.meta.env.BASE_URL}>
         <Routes>
           <Route path="/" element={<Index />} />
+          <Route path="/docs" element={<DocsPage />} />
           <Route path="/auth" element={<AuthPage />} />
           <Route path="/app" element={<AppPage />}>
             <Route index element={<AppIndexPage />} />

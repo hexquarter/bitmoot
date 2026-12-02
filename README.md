@@ -22,7 +22,36 @@ BitMoot resolves that issue by coupling to sovereign technology for more freedom
 - Identity: Passkey -> Nostr npub -> Bitcoin wallet
 - Governance: Nostr events (multi-relay) · Bitcoin L1 anchoring
 - Treasury: Bitcoin Taproot multisig · Miniscript · Timelock backstop
+- Operational wallet: M-of-N Shamir council on Spark — see [src/lib/council/README.md](./src/lib/council/README.md)
 - Execution: Coordinator-optional PSBT · Any member can execute
+
+### Council wallet (M-of-N)
+
+Full flows — creation, membership, proposals, votes, settlement, rotation,
+removal from a device, and dissolution — live in
+[docs/flows.md](./docs/flows.md). Highlights:
+
+- Any member proposes; M yes-votes pass it.
+- Settlement needs live quorum: every member device re-verifies the
+  proposal before contributing its wallet share.
+- Removing a member rotates the wallet — their share stops verifying.
+- Dissolution requires an empty wallet (funds must be paid or swept by
+  proposal first), then the org becomes read-only forever and each member
+  removes it locally.
+
+The operational Spark wallet has no seed to steal:
+- The wallet seed and identity key are Shamir-shared M-of-N across the
+  council; shares verify against public Feldman commitments.
+- Any member can propose a payment. Once the proposal passes, any council
+  member's device coordinates settlement: an M-of-N round over Nostr where
+  every member device independently verifies the proposal before
+  contributing its share. USDB (stablecoin) movements are signed by
+  threshold Schnorr over the identity shares — also M-of-N.
+- Removing a member (passed config change) triggers a resharing ceremony:
+  the departed member's share stops verifying, so they can no longer confirm
+  or send. New members receive their share in the same ceremony.
+- The Bitcoin reserve vault (Taproot multisig) and the hot cap are unchanged:
+  excess sweeps to the vault; payments above the cap settle from it.
 
 ## Governance design
 
