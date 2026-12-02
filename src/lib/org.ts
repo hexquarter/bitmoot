@@ -2118,6 +2118,11 @@ export function canExecuteConfigChange(proposal: ProposalView): boolean {
     const p = change.orgProfile ?? {};
     return Object.values(p).some((v) => typeof v === "string" && v.length > 0 && v.length <= 2000);
   }
+  if (change.action === "dissolve") {
+    // The execution itself verifies the wallet is empty; the button shows
+    // so the admin can apply (and gets the concrete error if not).
+    return !config.dissolved;
+  }
   return false;
 }
 
@@ -2184,14 +2189,21 @@ export async function executeConfigChange(proposal: ProposalView): Promise<strin
   } else if (change.action === "dissolve") {
     // Dissolution requires an empty wallet: funds are governed, so they must
     // have been paid out or swept by proposals before the org can end.
-    const wallet = await (async () => {
-      if (councilWalletIsOrg()) {
-        const { connectActiveOrgWallet } = await import("./council/session");
-        return connectActiveOrgWallet();
-      }
-      if (!orgWalletSeed()) await unlockTreasury();
-      return connectOrgWallet(orgPubkey, orgWalletSeed()!);
-    })();
+    let wallet;
+    try {
+      wallet = await (async () => {
+        if (councilWalletIsOrg()) {
+          const { connectActiveOrgWallet } = await import("./council/session");
+          return connectActiveOrgWallet();
+        }
+        if (!orgWalletSeed()) await unlockTreasury();
+        return connectOrgWallet(orgPubkey, orgWalletSeed()!);
+      })();
+    } catch (error) {
+      throw new Error(
+        `Cannot verify the wallet is empty: ${error instanceof Error ? error.message : String(error)} — open a wallet session (needs M members online) and apply again`,
+      );
+    }
     const balances = await getOrgBalances(wallet);
     if (balances.sats > 0n || balances.usdb > 0n) {
       throw new Error(

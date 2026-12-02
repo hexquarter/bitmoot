@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
   Plus, Vote, CheckCircle2, Clock, Gavel, Send, FileSignature, ExternalLink,
-  Eye, X, Code2, RefreshCw, Shield, ArrowRight, MessageSquare,
+  Eye, X, Code2, RefreshCw, Shield, ArrowRight, MessageSquare, Flame,
 } from "lucide-react";
 import { useAuth } from "../../lib/auth";
 import { canPayDirectly, executeApprovedPayment } from "../../lib/autoPay";
@@ -576,20 +576,34 @@ function PublishPostButton({ proposal }: { proposal: ProposalView }) {
   );
 }
 
-/** Apply a passed configuration change (threshold / signer / member). */
+/** Apply a passed configuration change (threshold / signer / member / dissolve). */
 function ApplyConfigButton({ proposal }: { proposal: ProposalView }) {
   const [busy, setBusy] = useState(false);
+  const dissolve = proposal.configChange?.action === "dissolve";
   const apply = async () => {
     setBusy(true);
     try {
       const summary = await executeConfigChange(proposal);
-      toast.success(`Change applied · ${summary}`);
+      toast.success(
+        dissolve ? `Organization dissolved · ${summary}` : `Change applied · ${summary}`,
+      );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   };
+  if (dissolve) {
+    return (
+      <button
+        onClick={apply}
+        disabled={busy}
+        className="h-9 px-3 rounded-md bg-destructive text-white text-xs font-medium flex items-center gap-2 hover:opacity-90 transition disabled:opacity-50"
+      >
+        <Flame className="h-3.5 w-3.5" /> {busy ? "Dissolving…" : "Dissolve organization"}
+      </button>
+    );
+  }
   return (
     <button
       onClick={apply}
