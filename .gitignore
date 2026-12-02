@@ -24,3 +24,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Council wallet test state
+.council-test-data/
+.council-e2e-db/
+.debug-council-db/
