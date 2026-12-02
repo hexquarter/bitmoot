@@ -19,7 +19,8 @@ import { toast } from "sonner";
 import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { useAutoSubmitPayments } from "../lib/autoPay";
-import { lockTreasury, shortNpub, useOrg } from "../lib/org";
+import { forgetOrg, lockTreasury, shortNpub, useOrg } from "../lib/org";
+import { Trash2, ScrollText } from "lucide-react";
 import { switchOrg, useMyOrgs } from "../lib/orgs";
 import { profileLabel, useProfile } from "../lib/profile";
 import { logOut } from "../lib/session";
@@ -84,6 +85,7 @@ export const AppPage = () => {
   const isAdmin = org.myRole === "admin";
   const hasOrgAccess = isAdmin || org.myRole === "member";
   const onOrgRoute = orgRoutes.some((route) => pathname.startsWith(route));
+  const dissolved = Boolean(org.config?.dissolved);
 
   // Guests, pending joiners and signed-in users without an org get only
   // their Nostr profile and settings — no treasury/proposal/navigation entries.
@@ -112,6 +114,17 @@ export const AppPage = () => {
     navigate("/auth", { replace: true });
   };
 
+  const handleRemoveFromDevice = async () => {
+    if (!org.orgNpub) return;
+    try {
+      await forgetOrg(org.orgNpub);
+      toast.success("Dissolved org removed from this device");
+      navigate("/app", { replace: true });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const renderItem = (item: NavItem) => {
     const active = item.exact ? pathname === item.to : pathname.startsWith(item.to);
     return (
@@ -130,6 +143,38 @@ export const AppPage = () => {
       </Link>
     );
   };
+
+  // A dissolved org is a tombstone: nothing in the dashboard works, so the
+  // shell renders only the end-of-life screen.
+  if (dissolved) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-bg-void px-6 font-display text-ink-hi antialiased">
+        <div className="w-full max-w-[520px] rounded-lg border border-destructive/30 bg-destructive/[0.04] p-8 text-center">
+          <ScrollText className="mx-auto mb-4 h-8 w-8 text-destructive" />
+          <h1 className="text-xl font-medium">{org.config?.name ?? "This organization"} is dissolved</h1>
+          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+            {org.config?.dissolvedAt
+              ? `Executed ${new Date(org.config.dissolvedAt * 1000).toLocaleString()} · `
+              : ""}
+            The council voted to end this organization. It is read-only forever: no proposals, votes, payments or
+            members. Its history remains on the relays, its Lightning address no longer resolves, and its wallet
+            holds nothing.
+          </p>
+          <div className="mt-6 flex flex-col items-center gap-3">
+            <button
+              onClick={handleRemoveFromDevice}
+              className="h-10 px-4 rounded-md bg-destructive text-white text-sm font-medium flex items-center gap-2 hover:opacity-90 transition"
+            >
+              <Trash2 className="h-4 w-4" /> Remove from this device
+            </button>
+            <Link to="/" className="text-xs text-muted-foreground hover:text-foreground">
+              ← Back to BitMoot home
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     /* Shell-wide design: soft radius, antialiased ink on warm white. */
