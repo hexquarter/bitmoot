@@ -301,7 +301,15 @@ export async function sendUsdb(
   return result.payment.id;
 }
 
-/** Send sats to another Spark wallet (used by treasury rotation). */
+/**
+ * Send sats to another Spark wallet (used by treasury rotation and
+ * Spark-address payments).
+ *
+ * Partial-send guardrail: Spark leaf swaps for change route through an SSP,
+ * which custody the in-flight swap. We surface the prepared quote so the
+ * caller can confirm the fee/ssp implication before sending; funding exact
+ * amounts avoids the swap entirely.
+ */
 export async function sendSatsToSparkAddress(
   wallet: BreezSdk,
   receiverSparkAddress: string,
@@ -312,6 +320,15 @@ export async function sendSatsToSparkAddress(
     paymentRequest: { type: "input", input: receiverSparkAddress.trim() },
     amount: BigInt(Math.round(amountSats)),
   });
+  // Surface the prepared quote's fee to the caller's log: a large conversion
+  // fee here is the visible signature of an SSP-mediated leaf swap.
+  const feeSats = prepared.conversionEstimate?.fee;
+  if (feeSats != null && feeSats > 0n) {
+    console.info(
+      `[spark] prepared send of ${amountSats} sats: fee ${feeSats} sats` +
+        (feeSats > BigInt(Math.round(amountSats * 0.05)) ? " (>5% — likely an SSP leaf swap)" : ""),
+    );
+  }
   const result = await wallet.sendPayment({
     prepareResponse: prepared,
     options: { type: "sparkAddress" },

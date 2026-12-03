@@ -7,7 +7,7 @@ import type { Event, EventTemplate, VerifiedEvent } from "nostr-tools";
 import { Kind, publish, subscribe, query, orgAddressTag, parseJsonContent, tagValue, relays } from "./nostr";
 import { getSettings, setSettings, subscribeSettings } from "./settings";
 import { getAuth, subscribeAuth, type NostrSigner } from "./auth";
-import { publishOrgProfile, type NostrProfile } from "./profile";
+import { publishOrgProfile } from "./profile";
 import {
   generateOrgSeed,
   orgNostrKeys,
@@ -1349,6 +1349,9 @@ export async function createOrg(opts: CreateOrgOptions): Promise<CreatedOrg> {
     threshold: Math.max(1, Math.min(opts.threshold, council.length)),
     council,
     vaultSigners: [myXOnly],
+    // Beta hardening: every org starts with a bounded hot float — anything
+    // above the cap sweeps to the reserve vault.
+    hotCapSats: DEFAULT_HOT_CAP_SATS,
     createdAt: Math.floor(Date.now() / 1000),
   };
 
@@ -1600,6 +1603,9 @@ export async function forgetOrg(orgNpub: string): Promise<void> {
 // ---------------------------------------------------------------------------
 // Two-tier treasury: operational (Spark) vs reserve (L1 multisig)
 // ---------------------------------------------------------------------------
+
+/** Default operational cap for new orgs: 50 000 sats of hot float. */
+export const DEFAULT_HOT_CAP_SATS = 50_000;
 
 /** True when a hot-wallet payment is above the operational cap and must instead be settled from the reserve vault. */
 export function exceedsOperationalCap(amountSats: number | null | undefined): boolean {
@@ -2202,7 +2208,7 @@ export async function executeConfigChange(proposal: ProposalView): Promise<strin
     } catch (error) {
       throw new Error(
         `Cannot verify the wallet is empty: ${error instanceof Error ? error.message : String(error)} — open a wallet session (needs M members online) and apply again`,
-      );
+      ) as Error & { cause: unknown };
     }
     const balances = await getOrgBalances(wallet);
     if (balances.sats > 0n || balances.usdb > 0n) {
@@ -2862,7 +2868,7 @@ export async function executeVaultSpend(proposal: ProposalView): Promise<string>
     } catch (error) {
       throw new Error(
         `Rejecting PSBT from ${shortNpub(author)}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      ) as Error & { cause: unknown };
     }
     psbts.push(psbt);
   }

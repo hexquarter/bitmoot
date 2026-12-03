@@ -423,6 +423,49 @@ export function councilSessionActive(): boolean {
 export async function unlockCouncilTreasury(signer: NostrSigner): Promise<void> {
   const orgPubkey = getActiveOrgPubkey();
   if (!orgPubkey) throw new Error("No active org");
+  // Multi-tab lock: one open council session per org per device. A second
+  // tab would double-answer quorum requests with the same share index,
+  // corrupting rounds (two responses for one member index).
+  const lockName = `bitmoot-council-session:${orgPubkey}`;
+  if (typeof navigator !== "undefined" && "locks" in navigator) {
+    // Hold the lock for the SESSION's lifetime: the release promise resolves
+    // when lockCouncilSession() runs, and the lock auto-releases on tab close
+    // (which also tears the session down).
+    let releaseLock: (() => void) | null = null;
+    const released = new Promise<void>((resolve) => { releaseLock = resolve; });
+    sessionReleaseLock = releaseLock!;
+    const lock = await (navigator as LocksNavigator).locks.request(
+      lockName,
+      { ifAvailable: true },
+      async (lock) => {
+        if (!lock) return null;
+        await doUnlock(signer, orgPubkey);
+        await released; // hold until the session closes or the tab dies
+        return lock;
+      },
+    ).catch(() => null);
+    if (lock === null) {
+      sessionReleaseLock = null;
+      throw new Error(
+        "This org's council wallet is already open in another tab of this device — close that tab or use it.",
+      );
+    }
+    return;
+  }
+  await doUnlock(signer, orgPubkey);
+}
+
+/** Resolves the Web-Locks release promise for the open session, if any. */
+let sessionReleaseLock: (() => void) | null = null;
+
+/** Minimal Web Locks shape (available in all modern browsers). */
+interface LocksNavigator {
+  locks: {
+    request(name: string, opts: { ifAvailable: boolean }, cb: (lock: unknown) => Promise<unknown>): Promise<unknown>;
+  };
+}
+
+async function doUnlock(signer: NostrSigner, orgPubkey: string): Promise<void> {
   let state = await fetchCouncilState(signer.pubkey, orgPubkey);
   if (!state) {
     // No wallet yet — a pending DKG ceremony? Contribute (and finalize when
@@ -533,6 +576,11 @@ async function unlockDkgWallet(
 export function lockCouncilSession(): void {
   session?.stopListener?.();
   session = null;
+  if (sessionReleaseLock) {
+    const release = sessionReleaseLock;
+    sessionReleaseLock = null;
+    release();
+  }
 }
 
 /** True when this device participates as a council member right now. */
