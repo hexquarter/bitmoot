@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { ArrowRight, Building2, Plus, Send, Users, Vote } from "lucide-react";
+import { ArrowRight, Building2, Plus, Send, ShieldCheck, Users, Vote } from "lucide-react";
 import { useAuth } from "../../lib/auth";
 import { Gavel, KeyRound, MessageSquare, UserPlus, type LucideIcon } from "lucide-react";
 import { createOrg, joinOrg, npubToHex, shortNpub, useOrg } from "../../lib/org";
@@ -24,7 +24,7 @@ const relationLabel = {
  * into one share per admin (kind 30079) — it is never displayed, copied or
  * exported in plain text. Admins decrypt their share in memory only to sign.
  */
-function CreatedOrgCard({ onDone }: { onDone: () => void }) {
+function CreatedOrgCard({ onDone, walletMode }: { onDone: () => void; walletMode: "standard" | "dkg" }) {
   return (
     <div className="max-w-2xl space-y-4">
       <Card className="border-primary/40 bg-primary-dim p-6">
@@ -32,15 +32,31 @@ function CreatedOrgCard({ onDone }: { onDone: () => void }) {
           TREASURY SECURED
         </div>
         <h2 className="mt-2 text-xl font-serif italic">Your organization is live</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          The vault key was generated and split into one encrypted share per administrator.
-          It is never shown or exported in plain text — each admin decrypts their share in
-          memory only to sign org events and operate the wallet.
-        </p>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Your wallet is already open for this session. Other admins open it from the
-          treasury page, which decrypts their own share from the relays.
-        </p>
+        {walletMode === "dkg" ? (
+          <>
+            <p className="mt-2 text-sm text-muted-foreground">
+              The council wallet is being generated <strong>jointly by the founding
+              council</strong> — no device, including yours, ever holds a wallet key.
+            </p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Your randomness is already published. The wallet completes when every
+              founding member has contributed theirs — they contribute automatically
+              the first time they open this org. Track progress on the treasury page.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="mt-2 text-sm text-muted-foreground">
+              The vault key was generated and split into one encrypted share per administrator.
+              It is never shown or exported in plain text — each admin decrypts their share in
+              memory only to sign org events and operate the wallet.
+            </p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Your wallet is already open for this session. Other admins open it from the
+              treasury page, which decrypts their own share from the relays.
+            </p>
+          </>
+        )}
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <Link
             to="/app/treasury"
@@ -60,7 +76,7 @@ function CreatedOrgCard({ onDone }: { onDone: () => void }) {
 
 /** First-run onboarding and the list of orgs found for this Nostr identity. */
 /** Org list + create/join forms — used on the onboarding page and the dashboard. */
-function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
+function OrgSetupPanel({ onCreated }: { onCreated: (mode: "standard" | "dkg") => void }) {
   const { orgs, loading, reload } = useMyOrgs();
   const settings = useSettings();
   const [mode, setMode] = useState<"list" | "create" | "join">("list");
@@ -71,9 +87,13 @@ function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
   const [joinNpub, setJoinNpub] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [walletMode, setWalletMode] = useState<"standard" | "dkg">("standard");
 
   const submitCreate = async () => {
     if (!name.trim()) return toast.error("Give your organization a name");
+    if (walletMode === "dkg" && threshold < 2) {
+      return toast.error("The advanced wallet needs at least 2 approvals — every founding member is a key holder");
+    }
     setBusy(true);
     try {
       const npubs = council.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
@@ -83,14 +103,20 @@ function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
         description: description.trim(),
         threshold,
         councilNpubs: npubs,
+        walletMode,
       });
       captureEvent("organization_created", {
         approval_threshold: threshold,
         invited_council_members: npubs.length,
+        wallet_mode: walletMode,
       });
-      onCreated();
+      onCreated(walletMode);
       reload();
-      toast.success("Organization created — vault key encrypted into admin shares");
+      toast.success(
+        walletMode === "dkg"
+          ? "Organization created — founding ceremony started, your randomness is published"
+          : "Organization created — vault key encrypted into admin shares",
+      );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -216,9 +242,51 @@ function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
               className="w-24 font-mono"
             />
           </Field>
+          <Field
+            label="Wallet security"
+            hint={walletMode === "dkg"
+              ? "Every founding member must open this org once to complete the wallet."
+              : "The creator's device generates and splits the keys at creation."}
+          >
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setWalletMode("standard")}
+                className={`rounded-md border p-3 text-left transition ${
+                  walletMode === "standard"
+                    ? "border-primary bg-primary-dim"
+                    : "border-border bg-bg-elev-2/50 hover:border-border-bright"
+                }`}
+              >
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <KeyRound className="h-3.5 w-3.5 text-primary" /> Standard
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground">
+                  Keys generated on your device, split into encrypted admin shares. Instant.
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setWalletMode("dkg")}
+                className={`rounded-md border p-3 text-left transition ${
+                  walletMode === "dkg"
+                    ? "border-primary bg-primary-dim"
+                    : "border-border bg-bg-elev-2/50 hover:border-border-bright"
+                }`}
+              >
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <ShieldCheck className="h-3.5 w-3.5 text-primary" /> Advanced <span className="font-mono text-[10px] uppercase tracking-wider text-primary">no seed ever</span>
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground">
+                  Keys generated jointly by the council. No device ever holds a
+                  wallet key — needs every founding member to participate once.
+                </div>
+              </button>
+            </div>
+          </Field>
           <div className="flex flex-wrap gap-3 border-t border-border pt-4">
             <Button variant="primary" onClick={submitCreate} disabled={busy}>
-              {busy ? "Publishing…" : "Create organization"}
+              {busy ? (walletMode === "dkg" ? "Starting ceremony…" : "Publishing…") : "Create organization"}
             </Button>
             <Button onClick={() => setMode("list")}>Cancel</Button>
           </div>
@@ -258,7 +326,7 @@ function OrgSetupPanel({ onCreated }: { onCreated: () => void }) {
 }
 
 /** Full-page onboarding for keys without an org: greeting + the org panel. */
-function OrgSetup({ onCreated }: { onCreated: () => void }) {
+function OrgSetup({ onCreated }: { onCreated: (mode: "standard" | "dkg") => void }) {
   const signer = useAuth().signer!;
   const profile = useProfile(signer.pubkey);
   return (
@@ -281,13 +349,14 @@ export function AppIndexPage() {
   const org = useOrg();
   const signer = useAuth().signer;
   const [created, setCreated] = useState(false);
+  const [createdWalletMode, setCreatedWalletMode] = useState<"standard" | "dkg">("standard");
   const [showOrgPanel, setShowOrgPanel] = useState(false);
   // Unconditional: hooks must run before any early return below.
   const activityProfiles = useProfiles([...new Set(org.activity.map((item) => item.author))]);
-  if (created) return <CreatedOrgCard onDone={() => setCreated(false)} />;
+  if (created) return <CreatedOrgCard onDone={() => setCreated(false)} walletMode={createdWalletMode} />;
 
   const hasOrgAccess = org.myRole === "admin" || org.myRole === "member";
-  if (!org.orgPubkey || !hasOrgAccess) return <OrgSetup onCreated={() => setCreated(true)} />;
+  if (!org.orgPubkey || !hasOrgAccess) return <OrgSetup onCreated={(mode) => { setCreatedWalletMode(mode); setCreated(true); }} />;
 
   const canManage = org.myRole === "admin";
   const needsMyVote = org.proposals.filter(
@@ -339,8 +408,9 @@ export function AppIndexPage() {
         {showOrgPanel && (
           <div className="border-t border-border p-5">
             <OrgSetupPanel
-              onCreated={() => {
+              onCreated={(mode) => {
                 setShowOrgPanel(false);
+                setCreatedWalletMode(mode);
                 setCreated(true);
               }}
             />

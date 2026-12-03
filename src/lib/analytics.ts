@@ -1,8 +1,10 @@
 // PostHog product analytics. The SDK is dynamically imported so builds without
 // configuration ship none of its weight, and produce no network traffic.
 
-const apiKey = import.meta.env.VITE_POSTHOG_KEY?.trim() || null;
-const apiHost = import.meta.env.VITE_POSTHOG_HOST?.trim() || null;
+// Tolerant of non-Vite runtimes (node test runners): import.meta.env may not exist.
+const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
+const apiKey = viteEnv.VITE_POSTHOG_KEY?.trim() || null;
+const apiHost = viteEnv.VITE_POSTHOG_HOST?.trim() || null;
 
 type PostHog = typeof import("posthog-js")["default"];
 

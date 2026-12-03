@@ -87,7 +87,11 @@ function loadStoredShare(orgPubkey: string): StoredShare | null {
 }
 
 function saveStoredShare(orgPubkey: string, share: StoredShare): void {
-  localStorage.setItem(storageKey(orgPubkey), JSON.stringify(share));
+  try {
+    localStorage.setItem(storageKey(orgPubkey), JSON.stringify(share));
+  } catch {
+    // Non-browser runtimes (node test harnesses): shares stay in memory only.
+  }
 }
 
 // ─── creation ──────────────────────────────────────────────────────────────
@@ -212,12 +216,21 @@ export async function createCouncilTreasury(
  * (`maybeContributePendingDkg`); a member who unlocks after it completes
  * assembles their shares from the relay events.
  */
-export async function createCouncilTreasuryDkg(
+/**
+ * STARTS the DKG ceremony for a new org wallet: announces the founding
+ * ceremony (30083 op=dkg_create) and contributes this device's randomness
+ * immediately. Returns the plan for the ceremony UI to poll — it does NOT
+ * wait for the other members. Other founding members contribute on their
+ * next unlock (maybeContributePendingDkg) or via the ceremony screen; when
+ * all N contributions are on the relays, finalizeCouncilDkg (or any
+ * member's contribution path) completes the wallet.
+ */
+export async function startCouncilTreasuryDkg(
   signer: NostrSigner,
   orgPubkey: string,
   councilPubkeys: string[],
   threshold: number,
-): Promise<CouncilTreasuryInfo> {
+): Promise<DkgPlanShape> {
   if (councilPubkeys.length < 2) throw new Error("A council wallet needs at least two members");
   if (threshold < 2 || threshold > councilPubkeys.length) {
     throw new Error("The council threshold must be between 2 and the member count");
@@ -229,15 +242,133 @@ export async function createCouncilTreasuryDkg(
     threshold,
     network: "MAINNET",
   });
-  // Contribute this device's randomness immediately.
   await dkgNostr.runDkgContributor(device, requestEvent, plan.npubs, plan.threshold);
+  return plan;
+}
 
-  // Every member must contribute before the wallet can exist: the key is the
-  // sum of all contributions. Assemble this device's shares (which also
-  // waits for — and verifies — everyone else's).
-  const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, plan, { timeoutMs: 90_000 });
+/**
+ * Live ceremony status for the founding screen: counts the 30089
+ * contribution events for the pending ceremony against the founding council.
+ */
+export async function fetchDkgCeremonyStatus(
+  signer: NostrSigner,
+  orgPubkey: string,
+): Promise<{
+  pending: boolean;
+  ceremonyId: string;
+  contributed: number;
+  total: number;
+  complete: boolean;
+  members: string[];
+} | { pending: false }> {
+  void orgPubkey; // reserved: scoping the ceremony per-org relay set
+  const { query, Kind } = await import("../nostr.ts");
+  const requests = await query({ kinds: [Kind.CouncilRequest] }, 6_000);
+  const pending = requests
+    .map((event) => {
+      try {
+        const content = JSON.parse(event.content) as { op: string; detail: string };
+        if (content.op !== "dkg_create") return null;
+        return { event, plan: JSON.parse(content.detail) as DkgPlanShape };
+      } catch {
+        return null;
+      }
+    })
+    .filter((p): p is { event: import("nostr-tools").Event; plan: DkgPlanShape } =>
+      Boolean(p?.plan.npubs?.includes(signer.pubkey)))
+    .sort((a, b) => b.event.created_at - a.event.created_at)[0];
+  if (!pending) return { pending: false };
+
+  const contributions = await query(
+    { kinds: [Kind.CouncilDkgContribution], "#d": [pending.plan.ceremonyId] },
+    6_000,
+  );
+  const contributedAuthors = new Set<string>();
+  for (const event of contributions) {
+    try {
+      const parsed = JSON.parse(event.content) as { ceremonyId: string };
+      if (parsed.ceremonyId === pending.plan.ceremonyId) contributedAuthors.add(event.pubkey);
+    } catch {
+      /* malformed contribution */
+    }
+  }
+  const contributed = pending.plan.npubs.filter((npub) => contributedAuthors.has(npub)).length;
+  const total = pending.plan.npubs.length;
+  return {
+    pending: true,
+    ceremonyId: pending.plan.ceremonyId,
+    contributed,
+    total,
+    complete: contributed >= total,
+    members: pending.plan.npubs,
+  };
+}
+
+/**
+ * Contributes this device's randomness to the pending ceremony (if this
+ * device is a founding member and hasn't contributed), then finalizes when
+ * all contributions are in. Safe to call repeatedly.
+ */
+export async function contributeToPendingDkgCeremony(
+  signer: NostrSigner,
+  orgPubkeyOverride?: string,
+): Promise<void> {
+  await maybeContributePendingDkg(signer, orgPubkeyOverride);
+}
+
+/**
+ * FINALIZES the pending ceremony: assembles this device's purpose shares
+ * from the relay (waits up to the deadline for any stragglers), publishes
+ * the CouncilConfig, and stores this member's shares. Callable by any
+ * founding member once all contributions are in.
+ */
+export async function finalizeCouncilDkg(
+  signer: NostrSigner,
+  orgPubkeyOverride?: string,
+): Promise<CouncilTreasuryInfo> {
+  const orgPubkey = getActiveOrgPubkey() ?? orgPubkeyOverride;
+  if (!orgPubkey) throw new Error("No active org");
+  const dkgNostr = await import("./dkg-nostr.ts");
+  const { query } = await import("../nostr.ts");
+  const { Kind } = await import("../nostr.ts");
+  const requests = await query({ kinds: [Kind.CouncilRequest] }, 6_000);
+  const pending = requests
+    .map((event) => {
+      try {
+        const content = JSON.parse(event.content) as { op: string; detail: string };
+        if (content.op !== "dkg_create") return null;
+        return { event, plan: JSON.parse(content.detail) as DkgPlanShape };
+      } catch {
+        return null;
+      }
+    })
+    .filter((p): p is { event: import("nostr-tools").Event; plan: DkgPlanShape } =>
+      Boolean(p?.plan.npubs?.includes(signer.pubkey)))
+    .sort((a, b) => b.event.created_at - a.event.created_at)[0];
+  if (!pending) throw new Error("No pending founding ceremony for this member");
+
+  const device = dkgDevice(signer);
+  const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, pending.plan, { timeoutMs: 90_000 });
   if (!assembled.purposes) throw new Error("DKG assembly produced no purpose keys");
-  const state = await dkgNostr.finalizeDkgCreation(device, plan, assembled.purposes, orgPubkey);
+
+  // Config already published (another member finalized first)? Don't publish
+  // a duplicate — just store this member's shares.
+  const existing = await fetchCouncilState(signer.pubkey, orgPubkey);
+  if (existing?.purposes) {
+    saveStoredShare(orgPubkey, {
+      generation: existing.generation,
+      index: existing.members.find((m) => m.npub === signer.pubkey)?.index ?? 0,
+      v1: "",
+      v2: "",
+      identityShare: hex(assembled.purposeShares.get(0)?.v ?? new Uint8Array(32)),
+      purposeShares: Object.fromEntries(
+        [...assembled.purposeShares].map(([purpose, share]) => [purpose, hex(share.v)]),
+      ),
+    });
+    return { state: existing };
+  }
+
+  const state = await dkgNostr.finalizeDkgCreation(device, pending.plan, assembled.purposes, orgPubkey);
 
   saveStoredShare(orgPubkey, {
     generation: state.generation,
@@ -270,8 +401,11 @@ function dkgDevice(signer: NostrSigner) {
  * derived from the public relay events). No-op when there is no pending
  * ceremony or this device is not in the founding council.
  */
-export async function maybeContributePendingDkg(signer: NostrSigner): Promise<void> {
-  const orgPubkey = getActiveOrgPubkey();
+export async function maybeContributePendingDkg(
+  signer: NostrSigner,
+  orgPubkeyOverride?: string,
+): Promise<void> {
+  const orgPubkey = getActiveOrgPubkey() ?? orgPubkeyOverride;
   if (!orgPubkey) return;
   const dkgNostr = await import("./dkg-nostr.ts");
   const { query } = await import("../nostr.ts");
@@ -310,10 +444,45 @@ export async function maybeContributePendingDkg(signer: NostrSigner): Promise<vo
 
   // Config already published? Done.
   const existing = await fetchCouncilState(signer.pubkey, orgPubkey);
-  if (existing?.purposes) return;
+  if (existing?.purposes) {
+    if (!loadStoredShare(orgPubkey)) {
+      // A member unlocking after finalize: assemble their shares from the
+      // relay events (the contributions remain queryable).
+      const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, pending.plan, { timeoutMs: 30_000 });
+      saveStoredShare(orgPubkey, {
+        generation: 1,
+        index: pending.plan.npubs.indexOf(signer.pubkey) + 1,
+        v1: "",
+        v2: "",
+        identityShare: hex(assembled.purposeShares.get(0)?.v ?? new Uint8Array(32)),
+        purposeShares: Object.fromEntries(
+          [...assembled.purposeShares].map(([purpose, share]) => [purpose, hex(share.v)]),
+        ),
+      });
+    }
+    return;
+  }
 
   // All contributions in? Any member can finalize; the config is derived
   // from the public events, so the result is identical whoever publishes it.
+  // If the ceremony is still waiting for members, contribute and return —
+  // the ceremony screen tracks progress.
+  const contributions = await query(
+    { kinds: [Kind.CouncilDkgContribution], "#d": [pending.plan.ceremonyId] },
+    3_000,
+  );
+  const contributedAuthors = new Set<string>();
+  for (const event of contributions) {
+    try {
+      const parsed = JSON.parse(event.content) as { ceremonyId: string };
+      if (parsed.ceremonyId === pending.plan.ceremonyId) contributedAuthors.add(event.pubkey);
+    } catch {
+      /* malformed contribution */
+    }
+  }
+  const contributed = pending.plan.npubs.filter((npub) => contributedAuthors.has(npub)).length;
+  if (contributed < pending.plan.npubs.length) return;
+
   const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, pending.plan, { timeoutMs: 60_000 });
   await dkgNostr.finalizeDkgCreation(device, pending.plan, assembled.purposes, orgPubkey);
   saveStoredShare(orgPubkey, {
@@ -385,6 +554,27 @@ export function isCouncilOrg(): boolean {
   if (!orgPubkey) return false;
   const stored = loadStoredShare(orgPubkey);
   return stored !== null;
+}
+
+/**
+ * True when this org has a pending founding ceremony the signer is part of.
+ * Cheap check for the unlock error path: the member UI shows the ceremony
+ * contribute card instead of "no wallet".
+ */
+export async function hasPendingDkgCeremony(signerPubkey: string): Promise<boolean> {
+  const { query, Kind } = await import("../nostr.ts");
+  const requests = await query({ kinds: [Kind.CouncilRequest] }, 6_000);
+  for (const event of requests) {
+    try {
+      const content = JSON.parse(event.content) as { op: string; detail: string };
+      if (content.op !== "dkg_create") continue;
+      const plan = JSON.parse(content.detail) as { npubs: string[] };
+      if (plan.npubs?.includes(signerPubkey)) return true;
+    } catch {
+      /* malformed request */
+    }
+  }
+  return false;
 }
 
 // ─── member unlock ─────────────────────────────────────────────────────────
@@ -472,7 +662,15 @@ async function doUnlock(signer: NostrSigner, orgPubkey: string): Promise<void> {
     // complete); the config may exist after this call.
     await maybeContributePendingDkg(signer);
     state = await fetchCouncilState(signer.pubkey, orgPubkey);
-    if (!state) throw new Error("This org has no council wallet");
+    if (!state) {
+      const pending = await hasPendingDkgCeremony(signer.pubkey);
+      if (pending) {
+        throw new Error(
+          "Founding ceremony in progress — this org's wallet completes when every founding member has contributed (they contribute on their first unlock). Open the treasury to track it.",
+        );
+      }
+      throw new Error("This org has no council wallet");
+    }
   }
 
   let stored = loadStoredShare(orgPubkey);

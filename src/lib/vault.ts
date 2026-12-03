@@ -2,8 +2,8 @@ import { p2tr, p2tr_ms, Transaction, NETWORK, Address, OutScript } from "@scure/
 import { tapLeafHash } from "@scure/btc-signer/payment.js";
 import { PSBTCombine } from "@scure/btc-signer/transaction.js";
 import type { TransactionInput } from "@scure/btc-signer/psbt.js";
-import { bitcoinNetwork, getSettings } from "./settings";
-import { hexToBytes, toHex } from "./keys";
+import { bitcoinNetwork, getSettings } from "./settings.ts";
+import { hexToBytes, toHex } from "./keys.ts";
 
 /**
  * On-chain vault: P2TR M-of-N multisig over member vault signer x-only keys

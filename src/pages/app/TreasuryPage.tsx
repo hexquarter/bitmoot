@@ -14,6 +14,7 @@ import {
 } from "../../lib/spark";
 import { fetchAddressBalance, fetchUtxos, explorerUiBase } from "../../lib/vault";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
+import { DkgCeremonyPanel } from "../../components/DkgCeremonyPanel";
 
 function fmtSats(n: bigint): string {
   return Number(n).toLocaleString("en-US");
@@ -38,6 +39,7 @@ export function TreasuryPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [capInput, setCapInput] = useState("");
   const [showReceive, setShowReceive] = useState(false);
+  const [dkgPending, setDkgPending] = useState(false);
   const [thresholdInput, setThresholdInput] = useState("");
   const [confirmRotate, setConfirmRotate] = useState(false);
 
@@ -101,6 +103,26 @@ export function TreasuryPage() {
     // Council orgs: a held share is enough — the session opens on demand.
     if (org.walletReady) void Promise.resolve().then(refresh);
   }, [org.walletReady, refresh]);
+
+  // Pending founding ceremony? Show the DKG panel for creators and members
+  // alike until the wallet exists.
+  useEffect(() => {
+    if (org.walletReady || !org.orgPubkey) {
+      setDkgPending(false);
+      return;
+    }
+    void (async () => {
+      try {
+        const signer = (await import("../../lib/auth")).getAuth().signer;
+        if (!signer) return;
+        const session = await import("../../lib/council/session");
+        const pending = await session.hasPendingDkgCeremony(signer.pubkey);
+        setDkgPending(pending);
+      } catch {
+        setDkgPending(false);
+      }
+    })();
+  }, [org.walletReady, org.orgPubkey]);
 
   const vaultAddress = org.vault?.address;
   useEffect(() => {
@@ -316,7 +338,9 @@ export function TreasuryPage() {
         )}
       </div>
 
-      <OrgWalletNote org={org} />
+      {dkgPending && <DkgCeremonyPanel onReady={() => window.location.reload()} />}
+
+      {!dkgPending && <OrgWalletNote org={org} />}
 
       {!canManage && (
         <div className="rounded-lg border border-border bg-bg-elev-1/50 p-5 text-sm text-muted-foreground flex items-start gap-3">

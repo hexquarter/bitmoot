@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { npubEncode } from "nostr-tools/nip19";
 import { finalizeEvent } from "nostr-tools/pure";
 import type { Event } from "nostr-tools";
-import { Kind, publish, query, relays, subscribe } from "./nostr";
-import { DEFAULT_RELAYS } from "./settings";
-import { getAuth, subscribeAuth } from "./auth";
-import { requireSeed } from "./org";
+import { Kind, publish, query, relays, subscribe } from "./nostr.ts";
+import { DEFAULT_RELAYS } from "./settings.ts";
+import { getAuth, subscribeAuth } from "./auth.ts";
+import { requireSeed } from "./org.ts";
 
 /**
  * Public Nostr profile metadata (kind 0, NIP-01).

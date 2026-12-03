@@ -1,7 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
-import { toHex } from "./keys";
-import { getAuth } from "./auth";
-import { getSettings, setSettings, DEFAULT_BLOSSOM_SERVERS } from "./settings";
+import { toHex } from "./keys.ts";
+import { getAuth } from "./auth.ts";
+import { getSettings, setSettings, DEFAULT_BLOSSOM_SERVERS } from "./settings.ts";
 
 /**
  * Blossom blob storage client (BUD-01/BUD-02).

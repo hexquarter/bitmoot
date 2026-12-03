@@ -21,7 +21,7 @@ import {
   useOrg,
   type ProposalView,
 } from "./org";
-import { payPlatformFee } from "./fees";
+import { payPlatformFee } from "./fees.ts";
 import {
   isCouncilOrg,
   councilShareHeld,
@@ -30,7 +30,7 @@ import {
   connectActiveOrgWallet,
 } from "./council/session.ts";
 import { getOrgState } from "./org.ts";
-import { Kind, query } from "./nostr";
+import { Kind, query } from "./nostr.ts";
 import {
   connectOrgWallet,
   payOrgLightningInvoice,

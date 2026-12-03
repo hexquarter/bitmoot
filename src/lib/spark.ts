@@ -1,6 +1,6 @@
 import type { BreezSdk, OnchainConfirmationSpeed } from "@breeztech/breez-sdk-spark/web";
-import { isOrgAdmin } from "./org";
-import { getSettings } from "./settings";
+import { isOrgAdmin } from "./org.ts";
+import { getSettings } from "./settings.ts";
 
 /**
  * Org wallet service backed by Breez SDK Nodeless (Spark + Lightning).

@@ -1,6 +1,6 @@
 import type { BreezSdk } from "@breeztech/breez-sdk-spark/web";
 import type { PaymentMethod } from "./org";
-import { payOrgLightningInvoice, sendUsdb, withdrawOnchain } from "./spark";
+import { payOrgLightningInvoice, sendUsdb, withdrawOnchain } from "./spark.ts";
 
 /** Platform fee charged on every approved payment. Not configurable by orgs. */
 export const PLATFORM_FEE_RATE = 0.01;

@@ -6,8 +6,8 @@ import * as nip44 from "nostr-tools/nip44";
 import { entropyToMnemonic, validateMnemonic } from "@scure/bip39";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import type { EventTemplate, VerifiedEvent } from "nostr-tools";
-import { identifyUser, logPostHog, resetIdentity } from "./analytics";
-import { hexToBytes, toHex } from "./keys";
+import { identifyUser, logPostHog, resetIdentity } from "./analytics.ts";
+import { hexToBytes, toHex } from "./keys.ts";
 
 /**
  * Authentication: passkeys (WebAuthn PRF), nsec, or a NIP-07 extension.

@@ -1,9 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { npubEncode } from "nostr-tools/nip19";
-import { getAuth } from "./auth";
-import { Kind, parseJsonContent, query, tagValue } from "./nostr";
-import { ORG_ID, lockTreasury, npubToHex, type OrgConfig } from "./org";
-import { getSettings, setSettings } from "./settings";
+import { getAuth } from "./auth.ts";
+import { Kind, parseJsonContent, query, tagValue } from "./nostr.ts";
+import { ORG_ID, lockTreasury, npubToHex, type OrgConfig } from "./org.ts";
+import { getSettings, setSettings } from "./settings.ts";
 
 /**
  * Org discovery for the signed-in Nostr identity.

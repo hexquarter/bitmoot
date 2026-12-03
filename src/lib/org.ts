@@ -4,10 +4,10 @@ import { decode as nip19Decode, neventEncode, npubEncode } from "nostr-tools/nip
 import * as nip10 from "nostr-tools/nip10";
 import * as nip44 from "nostr-tools/nip44";
 import type { Event, EventTemplate, VerifiedEvent } from "nostr-tools";
-import { Kind, publish, subscribe, query, orgAddressTag, parseJsonContent, tagValue, relays } from "./nostr";
-import { getSettings, setSettings, subscribeSettings } from "./settings";
-import { getAuth, subscribeAuth, type NostrSigner } from "./auth";
-import { publishOrgProfile } from "./profile";
+import { Kind, publish, subscribe, query, orgAddressTag, parseJsonContent, tagValue, relays } from "./nostr.ts";
+import { getSettings, setSettings, subscribeSettings } from "./settings.ts";
+import { getAuth, subscribeAuth, type NostrSigner } from "./auth.ts";
+import { publishOrgProfile } from "./profile.ts";
 import {
   generateOrgSeed,
   orgNostrKeys,
@@ -15,7 +15,7 @@ import {
   vaultXOnlyFromSecret,
   hexToBytes,
   toHex,
-} from "./keys";
+} from "./keys.ts";
 import {
   buildVault,
   buildVaultSpend,
@@ -31,11 +31,11 @@ import {
   verifyMigrationPsbt,
   type VaultInfo,
   type Utxo,
-} from "./vault";
+} from "./vault.ts";
 import {
   disconnectOrgWallet, connectOrgWallet, getOrgBalances, getOrgSparkAddress,
   sendSatsToSparkAddress, sendUsdb, USDB_DECIMALS, withdrawOnchain,
-} from "./spark";
+} from "./spark.ts";
 
 /**
  * Org data layer. Everything an org publishes lives on Nostr under a single
@@ -1320,6 +1320,16 @@ export interface CreateOrgOptions {
   description: string;
   threshold: number;
   councilNpubs: string[];
+  /**
+   * Wallet creation model:
+   *  - "standard" (default): the creator's device generates and splits the
+   *    wallet keys — instant, single-device creation. The creator's device
+   *    transiently holds the keys at the moment of creation.
+   *  - "dkg": the founding council generates the keys JOINTLY (distributed
+   *    key generation) — no device, not even the creator's, ever holds a
+   *    wallet key. Requires every founding member to participate once.
+   */
+  walletMode?: "standard" | "dkg";
 }
 
 export interface CreatedOrg {
@@ -1397,13 +1407,25 @@ export async function createOrg(opts: CreateOrgOptions): Promise<CreatedOrg> {
   // mnemonic is generated and destroyed inside the module: M members' shares
   // are the only way to reconstruct it.
   try {
-    const { createCouncilTreasury } = await import("./council/session.ts");
-    await createCouncilTreasury(
-      signer,
-      orgPubkey,
-      council,
-      Math.max(2, Math.min(config.threshold, council.length)),
-    );
+    const session = await import("./council/session.ts");
+    if (opts.walletMode === "dkg" && council.length >= 2) {
+      // Advanced security: the founding council generates the wallet keys
+      // jointly. The ceremony is asynchronous — the UI polls its progress;
+      // members contribute on their next unlock.
+      await session.startCouncilTreasuryDkg(
+        signer,
+        orgPubkey,
+        council,
+        Math.max(2, Math.min(config.threshold, council.length)),
+      );
+    } else {
+      await session.createCouncilTreasury(
+        signer,
+        orgPubkey,
+        council,
+        Math.max(2, Math.min(config.threshold, council.length)),
+      );
+    }
   } catch (error) {
     // Non-fatal: the org works with the legacy two-tier treasury until a
     // council wallet is created (Settings → Treasury).
