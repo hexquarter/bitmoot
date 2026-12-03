@@ -8,7 +8,7 @@ import { useOrg, unlockTreasury, sweepExcessToVault, updateTreasuryPolicy, advan
 import { connectActiveOrgWallet, isCouncilOrg } from "../../lib/council/session";
 import type { CouncilState } from "../../lib/council/committee";
 import {
-  getOrgBalances, getOrgStaticDepositAddress, getOrgTransfers,
+  getOrgBalances, getOrgStaticDepositAddress, getOrgTransfers, getOrgSparkAddress,
   getOrgLightningAddress, registerOrgLightningAddress, suggestLightningUsername, formatUsdb,
   type OrgBalances, type OrgTransfer, type OrgLightningAddress,
 } from "../../lib/spark";
@@ -29,6 +29,7 @@ export function TreasuryPage() {
   const canManage = org.myRole === "admin";
   const [balances, setBalances] = useState<OrgBalances | null>(null);
   const [depositAddress, setDepositAddress] = useState<string | null>(null);
+  const [sparkAddress, setSparkAddress] = useState<string | null>(null);
   const [lightningAddr, setLightningAddr] = useState<OrgLightningAddress | null>(null);
   const [lnUsername, setLnUsername] = useState("");
   const [transfers, setTransfers] = useState<OrgTransfer[]>([]);
@@ -75,14 +76,16 @@ export function TreasuryPage() {
       // Council orgs: connects through the M-of-N session (a round opens it
       // on demand). Legacy orgs: the seed path.
       const wallet = await connectActiveOrgWallet();
-      const [b, deposit, lnAddr, txs] = await Promise.all([
+      const [b, deposit, spark, lnAddr, txs] = await Promise.all([
         getOrgBalances(wallet),
         getOrgStaticDepositAddress(wallet),
+        getOrgSparkAddress(wallet).catch(() => null),
         getOrgLightningAddress(wallet).catch(() => null),
         getOrgTransfers(wallet).catch(() => []),
       ]);
       setBalances(b);
       setDepositAddress(deposit);
+      setSparkAddress(spark);
       setLightningAddr(lnAddr);
       setLnUsername((current) => current || suggestLightningUsername(org.config?.name ?? ""));
       setTransfers(txs);
@@ -449,6 +452,17 @@ export function TreasuryPage() {
               <div className="rounded-md border border-border bg-bg-elev-2/50 p-3 space-y-3">
                 {org.walletReady ? (
                   <>
+                    <div>
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
+                        Spark address (Spark transfers &amp; USDB)
+                      </div>
+                      <div className="mt-1 font-mono text-[11px] break-all">{sparkAddress ?? "—"}</div>
+                      {sparkAddress && (
+                        <button onClick={() => copy(sparkAddress)} className="mt-1 text-[11px] text-primary hover:underline flex items-center gap-1">
+                          <Copy className="h-3 w-3" /> Copy
+                        </button>
+                      )}
+                    </div>
                     <div>
                       <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
                         Static deposit (L1 → Spark)

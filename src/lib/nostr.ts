@@ -39,6 +39,8 @@ export const Kind = {
   CouncilReshareDelivery: 30086,
   /** Rotation: a new member's confirmation that their share verifies. */
   CouncilReshareAck: 30087,
+
+  CouncilDkgContribution: 30089,
   Proposal: 37000,
   Vote: 30052,
   Execution: 9705,

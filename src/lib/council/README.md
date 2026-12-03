@@ -42,7 +42,7 @@ cryptographically.
 | Kind | Name | Who | Content |
 | --- | --- | --- | --- |
 | 30082 | `CouncilConfig` | coordinator | Addressable (`d: "council"`): generation, threshold, member set + share indices, Feldman commitments. Every device tracks the latest. |
-| 30083 | `CouncilRequest` | coordinator | A round needs M contributions: `requestId`, `op` (`derive_leaf_key`, `prepare_transfer`, `reshare`, …), `detail`, generation. Tags: `p` = members, `d` = requestId. |
+| 30083 | `CouncilRequest` | coordinator | A round needs M contributions: `requestId`, `op` (`derive_leaf_key`, `prepare_transfer`, `reshare`, …), `detail`, generation. Tags: `p` = members, `d` = requestId. **`expiresAt`** (epoch ms): when the round's window closes — members read it as the WAITING/EXPIRED badge (`councilRequestStatus()`), and listeners decline expired requests. |
 | 30084 | `CouncilResponse` | member | NIP-44 encrypted to the coordinator: `{requestId, index, v1, v2}` (or a random scalar). |
 | 30085 | `CouncilReshareCommitment` | contributor | Public: the contributor's new-polynomial commitments for a ceremony. |
 | 30086 | `CouncilReshareDelivery` | contributor | NIP-44 encrypted to ONE new member: `p_i(x_new)`. |

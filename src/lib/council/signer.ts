@@ -11,7 +11,8 @@ import {
   type CouncilNetworkConfig,
 } from "./keys.ts";
 import { shamirCombine } from "./shamir.ts";
-import type { CouncilTransport, QuorumContext } from "./committee.ts";
+import type { CouncilState, CouncilTransport, QuorumContext } from "./committee.ts";
+import { sharedChildPubkey, type SharedKey } from "./threshold-derive.ts";
 import {
   encodeClaimLeafKeyTweaks,
   encodeSecretShare,
@@ -168,6 +169,12 @@ interface ExternalPrepareTokenTransactionRequest {
   digest: BytesLike;
 }
 
+function unhexBytes(hexStr: string): Uint8Array {
+  const out = new Uint8Array(hexStr.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hexStr.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
 export interface CommitteeSignerOptions {
   config: CouncilNetworkConfig;
   transport: CouncilTransport;
@@ -182,6 +189,14 @@ export interface CommitteeSignerOptions {
    */
   identityRound?: (message: Uint8Array, context: QuorumContext) => Promise<Uint8Array>;
   identityContext?: () => QuorumContext;
+  /**
+   * v2 wallets (DKG / purpose keys): the published purpose keys from the
+   * CouncilConfig. When present, leaf and static-deposit PUBLIC keys are
+   * derived locally by additive derivation (threshold-derive.ts) — no
+   * quorum round at all. Secret-key operations (FROST jobs) still require
+   * the committee-FROST path (byte-compat validation on the operator stack).
+   */
+  purposes?: NonNullable<CouncilState["purposes"]>;
 }
 
 export class CommitteeSparkSigner {
@@ -191,6 +206,8 @@ export class CommitteeSparkSigner {
   private readonly threshold: number;
   private readonly identityRound?: (message: Uint8Array, context: QuorumContext) => Promise<Uint8Array>;
   private readonly identityContext?: () => QuorumContext;
+  /** v2: published purpose keys (pubkey/commitments/chainCode), by purpose. */
+  private readonly purposeKeys = new Map<number, SharedKey>();
   /** Public keys are public: once quorum derives one, caching is safe. */
   private leafPubkeys = new Map<string, Uint8Array>();
   private staticDepositPubkeys = new Map<number, Uint8Array>();
@@ -204,6 +221,17 @@ export class CommitteeSparkSigner {
     this.threshold = options.threshold;
     this.identityRound = options.identityRound;
     this.identityContext = options.identityContext;
+    if (options.purposes) {
+      const asSharedKey = (published: { commitments: string[]; pubkey: string; chainCode: string }): SharedKey => ({
+        commitments: { c: published.commitments.map(unhexBytes) },
+        pubkey: unhexBytes(published.pubkey),
+        chainCode: unhexBytes(published.chainCode),
+      });
+      const signing = options.purposes[1];
+      const staticDeposit = options.purposes[3];
+      if (signing) this.purposeKeys.set(1, asSharedKey(signing));
+      if (staticDeposit) this.purposeKeys.set(3, asSharedKey(staticDeposit));
+    }
   }
 
   // ─── quorum helpers ─────────────────────────────────────────────────────
@@ -234,6 +262,11 @@ export class CommitteeSparkSigner {
   }
 
   private async leafSecret(leafId: string, detail?: string): Promise<Uint8Array> {
+    if (this.purposeKeys.has(1)) {
+      throw new Error(
+        "Leaf secrets are not reconstructed on v2 wallets — the committee-FROST signing path requires operator-stack byte-compat validation",
+      );
+    }
     return this.quorumDerive(
       1,
       signingChildIndex(leafId),
@@ -242,6 +275,11 @@ export class CommitteeSparkSigner {
   }
 
   private async staticDepositSecret(index: number, detail?: string): Promise<Uint8Array> {
+    if (this.purposeKeys.has(3)) {
+      throw new Error(
+        "Static-deposit secrets are not reconstructed on v2 wallets — the committee-FROST signing path requires operator-stack byte-compat validation",
+      );
+    }
     return this.quorumDerive(
       3,
       index,
@@ -292,6 +330,13 @@ export class CommitteeSparkSigner {
   async getPublicKeyForLeaf(leafId: ExternalTreeNodeId): Promise<{ bytes: number[] }> {
     const cached = this.leafPubkeys.get(leafId.id);
     if (cached) return { bytes: numArray(cached) };
+    // v2: the child pubkey is pure public math — no round at all.
+    const parent = this.purposeKeys.get(1);
+    if (parent) {
+      const child = sharedChildPubkey(parent, signingChildIndex(leafId.id));
+      this.leafPubkeys.set(leafId.id, child.pubkey);
+      return { bytes: numArray(child.pubkey) };
+    }
     const secret = await this.leafSecret(leafId.id);
     const pubkey = pubkeyOf(secret);
     this.leafPubkeys.set(leafId.id, pubkey);
@@ -301,6 +346,13 @@ export class CommitteeSparkSigner {
   async getStaticDepositPublicKey(index: number): Promise<{ bytes: number[] }> {
     const cached = this.staticDepositPubkeys.get(index);
     if (cached) return { bytes: numArray(cached) };
+    // v2: the child pubkey is pure public math — no round at all.
+    const parent = this.purposeKeys.get(3);
+    if (parent) {
+      const child = sharedChildPubkey(parent, index);
+      this.staticDepositPubkeys.set(index, child.pubkey);
+      return { bytes: numArray(child.pubkey) };
+    }
     const secret = await this.staticDepositSecret(index);
     const pubkey = pubkeyOf(secret);
     this.staticDepositPubkeys.set(index, pubkey);

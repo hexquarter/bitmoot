@@ -23,6 +23,7 @@ import {
   type SeedShare,
 } from "./shamir.ts";
 import { deriveAccountSecret, pubkeyOf } from "./keys.ts";
+import { verifyScalarShare } from "./threshold-derive.ts";
 import {
   NostrCouncilTransport,
   startCouncilMemberListener,
@@ -63,6 +64,11 @@ interface StoredShare {
   v1: string;
   v2: string;
   identityShare: string;
+  /**
+   * v2 (DKG wallets): this member's purpose shares, by purpose number, in
+   * hex. Present instead of the seed/identity shares — there is no seed.
+   */
+  purposeShares?: Record<number, string>;
 }
 
 const STORAGE_PREFIX = "bitmoot.council.v1";
@@ -192,6 +198,143 @@ export async function createCouncilTreasury(
   return { state };
 }
 
+// ─── v2 creation: DKG, no seed exists ──────────────────────────────────────
+
+/**
+ * Creates the org's council wallet by DISTRIBUTED KEY GENERATION — no
+ * dealer, no seed, ever. Every council member's device must participate:
+ * each contributes fresh randomness per purpose key (kind 30089), everyone
+ * verifies everyone's deliveries, and the wallet comes into existence as M
+ * members' shares. The initiator publishes the CouncilConfig once all
+ * contributions are in.
+ *
+ * Members who unlock before the ceremony completes contribute on the spot
+ * (`maybeContributePendingDkg`); a member who unlocks after it completes
+ * assembles their shares from the relay events.
+ */
+export async function createCouncilTreasuryDkg(
+  signer: NostrSigner,
+  orgPubkey: string,
+  councilPubkeys: string[],
+  threshold: number,
+): Promise<CouncilTreasuryInfo> {
+  if (councilPubkeys.length < 2) throw new Error("A council wallet needs at least two members");
+  if (threshold < 2 || threshold > councilPubkeys.length) {
+    throw new Error("The council threshold must be between 2 and the member count");
+  }
+  const dkgNostr = await import("./dkg-nostr.ts");
+  const device = dkgDevice(signer);
+  const { plan, requestEvent } = await dkgNostr.announceDkgCreation(device, {
+    npubs: councilPubkeys,
+    threshold,
+    network: "MAINNET",
+  });
+  // Contribute this device's randomness immediately.
+  await dkgNostr.runDkgContributor(device, requestEvent, plan.npubs, plan.threshold);
+
+  // Every member must contribute before the wallet can exist: the key is the
+  // sum of all contributions. Assemble this device's shares (which also
+  // waits for — and verifies — everyone else's).
+  const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, plan, { timeoutMs: 90_000 });
+  if (!assembled.purposes) throw new Error("DKG assembly produced no purpose keys");
+  const state = await dkgNostr.finalizeDkgCreation(device, plan, assembled.purposes, orgPubkey);
+
+  saveStoredShare(orgPubkey, {
+    generation: state.generation,
+    index: state.members.find((m) => m.npub === signer.pubkey)?.index ?? 0,
+    v1: "",
+    v2: "",
+    identityShare: hex(assembled.purposeShares.get(0)?.v ?? new Uint8Array(32)),
+    purposeShares: Object.fromEntries(
+      [...assembled.purposeShares].map(([purpose, share]) => [purpose, hex(share.v)]),
+    ),
+  });
+  return { state };
+}
+
+function dkgDevice(signer: NostrSigner) {
+  return {
+    signer: {
+      pubkey: signer.pubkey,
+      signEvent: signer.signEvent.bind(signer),
+      nip44EncryptTo: signer.nip44EncryptTo.bind(signer),
+      nip44DecryptFrom: signer.nip44DecryptFrom.bind(signer),
+    },
+  };
+}
+
+/**
+ * A member unlocking into an org whose DKG ceremony is still open
+ * contributes their randomness on the spot — and, if all contributions are
+ * in and no config exists yet, finalizes (any member can; the config is
+ * derived from the public relay events). No-op when there is no pending
+ * ceremony or this device is not in the founding council.
+ */
+export async function maybeContributePendingDkg(signer: NostrSigner): Promise<void> {
+  const orgPubkey = getActiveOrgPubkey();
+  if (!orgPubkey) return;
+  const dkgNostr = await import("./dkg-nostr.ts");
+  const { query } = await import("../nostr.ts");
+  const requests = await query({ kinds: [Kind.CouncilRequest] }, 6_000);
+  const pending = requests
+    .map((event) => {
+      try {
+        const content = JSON.parse(event.content) as { op: string; detail: string };
+        if (content.op !== "dkg_create") return null;
+        return { event, plan: JSON.parse(content.detail) as DkgPlanShape };
+      } catch {
+        return null;
+      }
+    })
+    .filter((p): p is { event: import("nostr-tools").Event; plan: DkgPlanShape } =>
+      Boolean(p?.plan.npubs?.includes(signer.pubkey)))
+    .sort((a, b) => b.event.created_at - a.event.created_at)[0];
+  if (!pending) return;
+
+  // Has this device already contributed?
+  const mine = await query(
+    { kinds: [Kind.CouncilDkgContribution], authors: [signer.pubkey] },
+    3_000,
+  );
+  const already = mine.some((event) => {
+    try {
+      return (JSON.parse(event.content) as { ceremonyId: string }).ceremonyId === pending.plan.ceremonyId;
+    } catch {
+      return false;
+    }
+  });
+  const device = dkgDevice(signer);
+  if (!already) {
+    await dkgNostr.runDkgContributor(device, pending.event, pending.plan.npubs, pending.plan.threshold);
+  }
+
+  // Config already published? Done.
+  const existing = await fetchCouncilState(signer.pubkey, orgPubkey);
+  if (existing?.purposes) return;
+
+  // All contributions in? Any member can finalize; the config is derived
+  // from the public events, so the result is identical whoever publishes it.
+  const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, pending.plan, { timeoutMs: 60_000 });
+  await dkgNostr.finalizeDkgCreation(device, pending.plan, assembled.purposes, orgPubkey);
+  saveStoredShare(orgPubkey, {
+    generation: 1,
+    index: pending.plan.npubs.indexOf(signer.pubkey) + 1,
+    v1: "",
+    v2: "",
+    identityShare: hex(assembled.purposeShares.get(0)?.v ?? new Uint8Array(32)),
+    purposeShares: Object.fromEntries(
+      [...assembled.purposeShares].map(([purpose, share]) => [purpose, hex(share.v)]),
+    ),
+  });
+}
+
+interface DkgPlanShape {
+  ceremonyId: string;
+  npubs: string[];
+  threshold: number;
+  network: string;
+}
+
 interface SharePayload {
   v: 1;
   generation: number;
@@ -248,8 +391,12 @@ export function isCouncilOrg(): boolean {
 
 export interface CouncilSession {
   state: CouncilState;
-  seedShare: SeedShare;
-  identityShare: Uint8Array;
+  /** v1 wallets: the seed share. Absent on DKG wallets (no seed exists). */
+  seedShare: SeedShare | null;
+  /** v1 wallets: the identity share. */
+  identityShare: Uint8Array | null;
+  /** v2 wallets: this member's purpose shares. */
+  purposeShares: Map<number, import("./threshold-derive.ts").ScalarShare> | null;
   /** The identity secret, in memory only, once a session is open. */
   identitySecret: Uint8Array | null;
   stopListener: (() => void) | null;
@@ -276,10 +423,21 @@ export function councilSessionActive(): boolean {
 export async function unlockCouncilTreasury(signer: NostrSigner): Promise<void> {
   const orgPubkey = getActiveOrgPubkey();
   if (!orgPubkey) throw new Error("No active org");
-  const state = await fetchCouncilState(signer.pubkey, orgPubkey);
-  if (!state) throw new Error("This org has no council wallet");
+  let state = await fetchCouncilState(signer.pubkey, orgPubkey);
+  if (!state) {
+    // No wallet yet — a pending DKG ceremony? Contribute (and finalize when
+    // complete); the config may exist after this call.
+    await maybeContributePendingDkg(signer);
+    state = await fetchCouncilState(signer.pubkey, orgPubkey);
+    if (!state) throw new Error("This org has no council wallet");
+  }
 
   let stored = loadStoredShare(orgPubkey);
+  if (state.purposes && !state.commitments) {
+    await unlockDkgWallet(signer, orgPubkey, state, stored);
+    return;
+  }
+
   if (!stored || stored.generation < state.generation) {
     // Fetch our (possibly re-shared) envelope for the current generation.
     const events = await query(
@@ -327,6 +485,45 @@ export async function unlockCouncilTreasury(signer: NostrSigner): Promise<void> 
     state,
     seedShare,
     identityShare: unhex(stored.identityShare),
+    purposeShares: null,
+    identitySecret: null,
+    stopListener: startMemberListener(signer),
+  };
+}
+
+/** DKG wallet unlock: purpose shares from storage, verified against the config. */
+async function unlockDkgWallet(
+  signer: NostrSigner,
+  orgPubkey: string,
+  state: CouncilState,
+  stored: StoredShare | null,
+): Promise<void> {
+  if (!stored?.purposeShares || stored.generation !== state.generation) {
+    throw new Error(
+      "No DKG purpose shares for this generation. Assemble them from the ceremony events (re-run creation) or get re-shared by the council.",
+    );
+  }
+  const purposeShares = new Map<number, import("./threshold-derive.ts").ScalarShare>();
+  for (const [purposeRaw, vHex] of Object.entries(stored.purposeShares)) {
+    const purpose = Number(purposeRaw);
+    const published = state.purposes?.[purpose];
+    if (!published) continue;
+    const share = { index: stored.index, v: unhex(vHex) };
+    const verified = verifyScalarShare(share, {
+      c: published.commitments.map(unhex),
+    });
+    if (!verified) {
+      throw new Error(`Purpose-${purpose} share fails verification against the current config`);
+    }
+    purposeShares.set(purpose, share);
+  }
+  const identityShare = purposeShares.get(0)?.v ?? null;
+  if (!identityShare) throw new Error("No identity (purpose-0) share held");
+  session = {
+    state,
+    seedShare: null,
+    identityShare,
+    purposeShares,
     identitySecret: null,
     stopListener: startMemberListener(signer),
   };
@@ -473,13 +670,13 @@ function startMemberListener(signer: NostrSigner): () => void {
       commitments: { c1: [], c2: [] },
       createdAt: 0,
     },
-    share: () => session?.seedShare ?? { index: 0, v1: new Uint8Array(32), v2: new Uint8Array(32) },
+    share: () => session?.seedShare ?? null,
     policy: memberPolicy,
-    identity: {
+    identity: session?.identityShare && identityPubkey ? {
       pubkeyY: identityPubkey,
-      shareRaw: unhex(stored.identityShare),
-      shareEvenY: adjustShareForEvenY(unhex(stored.identityShare), identityPubkey),
-    },
+      shareRaw: session.identityShare,
+      shareEvenY: adjustShareForEvenY(session.identityShare, identityPubkey),
+    } : undefined,
   });
 }
 
@@ -615,6 +812,9 @@ export async function connectActiveOrgWallet(): Promise<import("@breeztech/breez
     identityRound: (message, context) =>
       identitySchnorrRound(transport, context, identityPubkey, participants, message, state.threshold),
     identityContext: () => councilIdentityContext("token_transfer"),
+    // v2 (DKG) wallets: leaf/static-deposit PUBLIC keys derive locally —
+    // no quorum round at all. Secret-key ops await committee-FROST byte-compat.
+    purposes: state.purposes,
   });
   const breezSigner = createCouncilBreezSigner({
     identitySecret: current.identitySecret,
@@ -683,8 +883,6 @@ export async function rotateCouncilForConfigChange(
   if (!orgPubkey) throw new Error("No active org");
   const current = await fetchCouncilState(signer.pubkey, orgPubkey);
   if (!current) return null;
-  const { announceCouncilRotation, finalizeCouncilRotation } = await import("./reshare-nostr.ts");
-  const available = change.council;
   const leaving = current.members
     .map((m) => m.npub)
     .filter((n) => !change.council.includes(n));
@@ -692,6 +890,98 @@ export async function rotateCouncilForConfigChange(
   if (!leaving.length && !joining.length && change.threshold === current.threshold) {
     return current;
   }
+  // v2 wallets rotate by PURPOSE RESHARING: the keys never change, only who
+  // holds shares. The committee-FROST module's primitives do the math; the
+  // ceremony reuses the reshare event kinds with a per-purpose d tag.
+  if (current.purposes && !current.commitments) {
+    const dkgNostr = await import("./dkg-nostr.ts");
+    const device = {
+      ...dkgDevice(signer),
+      purposeShares: session?.purposeShares ?? new Map(),
+      state: current,
+    } as import("./dkg-nostr.ts").PurposeRotationDevice;
+    const ceremonyId = `rot-${Date.now().toString(36)}`;
+    const contributorIndices = current.members
+      .map((m) => m.index)
+      .filter((index) => change.council.includes(current.members[index - 1].npub));
+    const nextMembers = change.council.map((npub, i) => {
+      const existing = current.members.find((m) => m.npub === npub);
+      return existing ? { npub, index: existing.index } : { npub, index: current.members.length + i + 1 };
+    });
+    const plan: import("./dkg-nostr.ts").PurposeRotationPlan = {
+      ceremonyId,
+      contributorIndices,
+      nextMembers,
+      newThreshold: change.threshold,
+    };
+    const requestEvent = await signer.signEvent({
+      kind: Kind.CouncilRequest,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ["d", ceremonyId],
+        ...plan.contributorIndices.map((index) => ["p", current.members[index - 1].npub]),
+        ...plan.nextMembers.map((m) => ["p", m.npub]),
+      ],
+      content: JSON.stringify({
+        v: 1,
+        requestId: ceremonyId,
+        op: "reshare",
+        detail: JSON.stringify({ v: 1, ceremonyId, purposeRotation: true, ...plan }),
+        generation: current.generation,
+        need: change.threshold,
+      }),
+    });
+    await publishTo(relays(), requestEvent);
+    // Contribute this device's shares (a no-op when not a contributor).
+    await dkgNostr.runPurposeRotationContributor(device, plan, requestEvent.id);
+    // Assemble this device's new purpose shares and publish the next config.
+    const assembled = await dkgNostr.assemblePurposeRotation(device, plan, requestEvent.id, { timeoutMs: 90_000 });
+    const next: CouncilState = {
+      ...current,
+      generation: current.generation + 1,
+      threshold: change.threshold,
+      members: nextMembers,
+      // The NEW full commitment vectors per purpose: C₀ unchanged, higher
+      // coefficients fresh — departed members' old shares stop verifying.
+      purposes: Object.fromEntries(
+        [...assembled.commitments].map(([purpose, combined]) => [
+          purpose,
+          {
+            commitments: combined.c.map((point) => hex(point)),
+            pubkey: current.purposes[purpose].pubkey,
+            chainCode: current.purposes[purpose].chainCode,
+          },
+        ]),
+      ),
+    };
+    const configEvent = await signer.signEvent({
+      kind: Kind.CouncilConfig,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [["d", CONFIG_D], ["a", `30078:${orgPubkey}:bitmoot`]],
+      content: JSON.stringify(next),
+    });
+    await publishTo(relays(), configEvent);
+    // Adopt locally.
+    if (session?.purposeShares) {
+      session.purposeShares = assembled.shares;
+      session.state = next;
+      const mine = next.members.find((m) => m.npub === signer.pubkey);
+      if (!mine) lockCouncilSession();
+    } else {
+      const stored = loadStoredShare(orgPubkey);
+      if (stored) {
+        saveStoredShare(orgPubkey, {
+          ...stored,
+          generation: next.generation,
+          identityShare: hex(assembled.shares.get(0)?.v ?? new Uint8Array(32)),
+          purposeShares: Object.fromEntries([...assembled.shares].map(([purpose, share]) => [purpose, hex(share.v)])),
+        });
+      }
+    }
+    return next;
+  }
+  const { announceCouncilRotation, finalizeCouncilRotation } = await import("./reshare-nostr.ts");
+  const available = change.council;
   const relayUrls = relays();
   const plan = await announceCouncilRotation(
     { signer: signerAsDeviceSigner(signer) },

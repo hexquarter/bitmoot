@@ -55,9 +55,10 @@ export interface CouncilMemberBinding {
   policy: (context: QuorumContext, state: CouncilState) => boolean | Promise<boolean>;
   /**
    * This device's share of the current generation, or a getter for it
-   * (rotations replace the share object).
+   * (rotations replace the share object). Null for DKG wallets — they have
+   * no seed, and the device declines seed-share rounds.
    */
-  share: SeedShare | (() => SeedShare);
+  share: SeedShare | null | (() => SeedShare | null);
   /**
    * Identity-share participation for threshold-Schnorr rounds (token
    * movements) and session reconstruction. Present when the org's council
@@ -89,6 +90,64 @@ interface RequestContent {
   detail?: string;
   generation: number;
   need: number;
+  /**
+   * Epoch ms when the round's collection window closes — the member-side
+   * answer to "is this request still waiting for signatures, or has it
+   * expired?". Absent on legacy events (treat as unbounded then).
+   */
+  expiresAt?: number;
+}
+
+/**
+ * A member's view of a round request: is it still collecting signatures, or
+ * has its window closed? Pure function over the request content and the
+ * member's clock — this is what the member UI shows for a pending payment.
+ */
+export function councilRequestStatus(
+  content: { requestId?: string; op?: string; need?: number; expiresAt?: number },
+  nowMs: number = Date.now(),
+): { requestId: string; op: string; need: number; expired: boolean; remainingMs: number } {
+  const requestId = content.requestId ?? "";
+  const op = content.op ?? "";
+  const need = content.need ?? 0;
+  if (content.expiresAt === undefined) {
+    return { requestId, op, need, expired: false, remainingMs: Number.POSITIVE_INFINITY };
+  }
+  const remainingMs = content.expiresAt - nowMs;
+  return { requestId, op, need, expired: remainingMs <= 0, remainingMs: Math.max(0, remainingMs) };
+}
+
+/** Clock-skew grace for member-side expiry decisions (ms). */
+const EXPIRY_SKEW_MS = 500;
+
+/**
+ * A returning member's history view: from the rounds recorded for one
+ * proposal, the round that is LIVE — un-expired, current generation, with
+ * the latest window. The member approves ONLY this one; expired rounds stay
+ * dead (their requests accept nothing). Returns null when every round has
+ * expired and a re-request is needed.
+ *
+ * Rounds without `expiresAt` (legacy events) are treated as unbounded.
+ */
+export function latestLiveRequest<
+  R extends { requestId?: string; op?: string; need?: number; expiresAt?: number; generation?: number },
+>(rounds: R[], nowMs: number = Date.now(), currentGeneration?: number): R | null {
+  const candidates = rounds.filter((round) => {
+    if (councilRequestStatus(round, nowMs).expired) return false;
+    if (
+      currentGeneration !== undefined &&
+      round.generation !== undefined &&
+      round.generation !== currentGeneration
+    ) {
+      return false;
+    }
+    return true;
+  });
+  if (!candidates.length) return null;
+  return candidates.reduce((latest, round) =>
+    (round.expiresAt ?? Number.POSITIVE_INFINITY) >= (latest.expiresAt ?? Number.POSITIVE_INFINITY)
+      ? round
+      : latest);
 }
 
 interface ShareResponseContent {
@@ -132,6 +191,7 @@ export class NostrCouncilTransport implements CouncilTransport {
   async collectShares(request: QuorumRequest): Promise<SeedShare[]> {
     const context = request.context;
     const id = requestId(context);
+    const expiresAt = Date.now() + (request.timeoutMs ?? this.timeoutMs);
     const content: RequestContent = {
       v: 1,
       requestId: id,
@@ -139,6 +199,7 @@ export class NostrCouncilTransport implements CouncilTransport {
       detail: context.detail,
       generation: this.binding.state.generation,
       need: request.need,
+      expiresAt,
     };
     const memberPubkeys = this.binding.state.members.map((m) => m.npub);
     const requestEvent = await this.binding.signer.signEvent({
@@ -152,7 +213,7 @@ export class NostrCouncilTransport implements CouncilTransport {
     await publishTo(this.relayUrls, requestEvent);
 
     // Collect member responses until M verify against the current generation.
-    const deadline = Date.now() + (request.timeoutMs ?? this.timeoutMs);
+    const deadline = expiresAt;
     const contributions = new Map<number, SeedShare>();
     const seen = new Set<string>();
     while (Date.now() < deadline && contributions.size < request.need) {
@@ -236,6 +297,7 @@ export class NostrCouncilTransport implements CouncilTransport {
     parse: (plaintext: string, fromPubkey: string, requestId: string) => T | null;
   }): Promise<T[]> {
     const id = options.requestId ?? requestId({ op: options.op });
+    const expiresAt = Date.now() + (options.timeoutMs ?? this.timeoutMs);
     const content: RequestContent = {
       v: 1,
       requestId: id,
@@ -243,6 +305,7 @@ export class NostrCouncilTransport implements CouncilTransport {
       detail: typeof options.detail === "function" ? options.detail(id) : options.detail,
       generation: this.binding.state.generation,
       need: options.need,
+      expiresAt,
     };
     const memberPubkeys = this.binding.state.members.map((m) => m.npub);
     const requestEvent = await this.binding.signer.signEvent({
@@ -252,7 +315,7 @@ export class NostrCouncilTransport implements CouncilTransport {
     });
     await publishTo(this.relayUrls, requestEvent);
 
-    const deadline = Date.now() + (options.timeoutMs ?? this.timeoutMs);
+    const deadline = expiresAt;
     const results = new Map<string, T>();
     const seen = new Set<string>();
     while (Date.now() < deadline && results.size < options.need) {
@@ -396,6 +459,7 @@ export class NostrCouncilTransport implements CouncilTransport {
   ): Promise<Uint8Array[]> {
     const context = request.context;
     const id = requestId(context);
+    const expiresAt = Date.now() + (request.timeoutMs ?? this.timeoutMs);
     const content: RequestContent = {
       v: 1,
       requestId: id,
@@ -403,6 +467,7 @@ export class NostrCouncilTransport implements CouncilTransport {
       detail: context.detail,
       generation: this.binding.state.generation,
       need: count,
+      expiresAt,
     };
     const memberPubkeys = this.binding.state.members.map((m) => m.npub);
     const requestEvent = await this.binding.signer.signEvent({
@@ -415,7 +480,7 @@ export class NostrCouncilTransport implements CouncilTransport {
     });
     await publishTo(this.relayUrls, requestEvent);
 
-    const deadline = Date.now() + (request.timeoutMs ?? this.timeoutMs);
+    const deadline = expiresAt;
     const scalars: Uint8Array[] = [];
     const seen = new Set<string>();
     while (Date.now() < deadline && scalars.length < count) {
@@ -470,7 +535,7 @@ export function startCouncilMemberListener(
   const nonceStore = new Map<string, { d: Uint8Array; e: Uint8Array }>();
   const currentState = () =>
     typeof member.state === "function" ? member.state() : member.state;
-  const currentShare = () =>
+  const currentShare = (): SeedShare | null =>
     typeof member.share === "function" ? member.share() : member.share;
 
   const unsub = pool.subscribeMany(
@@ -593,8 +658,12 @@ export function startCouncilMemberListener(
   }
 
   function currentIndex(member: CouncilMemberBinding): number {
-    const share = typeof member.share === "function" ? member.share() : member.share;
-    return share.index;
+    const share = currentShare();
+    if (share) return share.index;
+    // DKG wallets have no seed share; the member index lives in the config.
+    const known = currentState().members.find((m) => m.npub === member.signer.pubkey);
+    if (!known) throw new Error("This device is not a council member");
+    return known.index;
   }
 
   async function handleRequest(event: Event): Promise<void> {
@@ -615,6 +684,18 @@ export function startCouncilMemberListener(
     const known = currentState().members.find((m) => m.npub === member.signer.pubkey);
     if (!known) return;
 
+    // Expiry: a request whose window has closed accepts nothing — answering
+    // it would waste relay traffic and mean nothing. The member can tell the
+    // difference with councilRequestStatus(); the listener simply declines.
+    if (content.expiresAt !== undefined && Date.now() > content.expiresAt + EXPIRY_SKEW_MS) {
+      if (process.env.COUNCIL_DEBUG) {
+        console.log(
+          `[listener ${member.signer.pubkey.slice(0, 8)}] request ${content.requestId.slice(0, 12)} expired at ${new Date(content.expiresAt).toISOString()} — declining`,
+        );
+      }
+      return;
+    }
+
     let approved: boolean;
     try {
       approved = Boolean(await member.policy(content, currentState()));
@@ -629,15 +710,18 @@ export function startCouncilMemberListener(
     if (content.op === "open_session" && member.identity) {
       // Session reconstruction: contribute this member's RAW identity share
       // (the reconstructor applies even-Y correction from the public key).
+      // DKG wallets: the identity share IS the member's purpose-0 share.
+      const share = currentShare();
       const ciphertext = await member.signer.nip44EncryptTo(
         event.pubkey,
         JSON.stringify({
           v: 1,
           requestId: content.requestId,
-          index: currentShare().index,
+          index: known.index,
           identityShare: toHex(member.identity.shareRaw),
         }),
       );
+      void share;
       await publishTo(
         relayUrls,
         await member.signer.signEvent({
@@ -652,6 +736,12 @@ export function startCouncilMemberListener(
       await handleIdentityRound(member, event, content);
       return;
     }
+    const isSeedShareRound = content.op !== "random_scalar";
+    const share = isSeedShareRound ? currentShare() : null;
+    if (isSeedShareRound && !share) {
+      // DKG wallets: no seed exists — decline seed-share rounds silently.
+      return;
+    }
     const body =
       content.op === "random_scalar"
         ? (JSON.stringify({
@@ -662,9 +752,9 @@ export function startCouncilMemberListener(
         : (JSON.stringify({
             v: 1,
             requestId: content.requestId,
-            index: currentShare().index,
-            v1: toHex(currentShare().v1),
-            v2: toHex(currentShare().v2),
+            index: share!.index,
+            v1: toHex(share!.v1),
+            v2: toHex(share!.v2),
           }) as string);
     const ciphertext = await member.signer.nip44EncryptTo(event.pubkey, body);
     await publishTo(

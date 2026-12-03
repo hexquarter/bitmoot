@@ -18,6 +18,7 @@ import { SimplePool } from "nostr-tools";
 import { bytesToHex } from "@noble/curves/utils";
 import { startTestRelay } from "./test-relay.ts";
 import "@buildonspark/spark-sdk";
+import { councilRequestStatus, latestLiveRequest } from "../src/lib/council/nostr-transport.ts";
 import {
   createCouncilWallet,
   generateTestMnemonic,
@@ -285,6 +286,112 @@ async function main(): Promise<void> {
   // indices may appear in a collected round.
   const leaverStillAnswered = shares2.every((s) => s.index !== council.state.members[4].index);
   record("stale shares from the departed member are rejected", leaverStillAnswered);
+
+  // ── expiry: a member can tell WAITING from EXPIRED, and the listener ──
+  // ── declines requests whose window has closed.                       ──
+  {
+    // A request whose window closed BEFORE it was published: every listener
+    // declines, so the coordinator collects nothing.
+    const expiredRequest = new NostrCouncilTransport(coordinator, {
+      pool: sharedPool,
+      relayUrls: [RELAY_URL],
+      timeoutMs: -1_000, // window already closed at publish time
+    });
+    let expiredOutcome: string;
+    try {
+      await expiredRequest.collectShares({
+        context: { op: "derive_leaf_key", detail: "expired-round" },
+        need: 3,
+        timeoutMs: -1_000,
+      });
+      expiredOutcome = "unexpectedly accepted contributions";
+    } catch (error) {
+      expiredOutcome = String(error).includes("0/3")
+        ? "0/3 contributions (all listeners declined the expired request)"
+        : String(error).slice(0, 80);
+    }
+    record(
+      "expired request accepts nothing — listeners decline on expiry",
+      expiredOutcome.startsWith("0/3"),
+      expiredOutcome,
+    );
+
+    // A LIVE request: the same listeners answer within the window.
+    const liveStatus = councilRequestStatus({
+      requestId: "live",
+      op: "prepare_transfer",
+      need: 3,
+      expiresAt: Date.now() + 5_000,
+    });
+    record(
+      "councilRequestStatus: live request reads as WAITING with time left",
+      !liveStatus.expired && liveStatus.remainingMs > 0,
+      `${Math.ceil(liveStatus.remainingMs / 100) / 10}s left`,
+    );
+    const pastStatus = councilRequestStatus({
+      requestId: "past",
+      op: "prepare_transfer",
+      need: 3,
+      expiresAt: Date.now() - 1,
+    });
+    record(
+      "councilRequestStatus: past-deadline request reads as EXPIRED",
+      pastStatus.expired && pastStatus.remainingMs === 0,
+    );
+
+    // Council history: two rounds for the same proposal on the relay (one
+    // expired, one live) plus a stale-generation decoy. A returning member
+    // queries the 30083s addressed to them and must pick the LIVE round —
+    // and only that one — before approving anything.
+    const publishRound = async (requestId: string, expiresAt: number, generation: number) => {
+      const event = await finalizeEvent(
+        {
+          kind: 30083,
+          created_at: Math.floor(Date.now() / 1000),
+          tags: [["d", requestId], ...council.state.members.map((m) => ["p", m.npub])],
+          content: JSON.stringify({
+            v: 1,
+            requestId,
+            op: "prepare_transfer",
+            detail: "history-round",
+            generation,
+            need: 3,
+            expiresAt,
+          }),
+        },
+        deviceKeys[0],
+      );
+      await sharedPool.publish([RELAY_URL], event as never);
+      return event;
+    };
+    await publishRound("history-expired", Date.now() - 5_000, nextState.generation);
+    await publishRound("history-stale-gen", Date.now() + 30_000, nextState.generation + 99);
+    await publishRound("history-live", Date.now() + 30_000, nextState.generation);
+    await new Promise((r) => setTimeout(r, 300));
+
+    const myNpub = devices[1].device.signer.pubkey;
+    const historyEvents = await sharedPool.querySync(
+      [RELAY_URL],
+      { kinds: [30083], "#p": [myNpub], since: 0 } as never,
+    );
+    const history = historyEvents
+      .map((event) => {
+        try {
+          return JSON.parse(event.content) as {
+            requestId: string; op: string; need: number; expiresAt: number; generation: number;
+          };
+        } catch {
+          return null;
+        }
+      })
+      .filter((c): c is NonNullable<typeof c> => c !== null && c.op === "prepare_transfer");
+    const live = latestLiveRequest(history, Date.now(), nextState.generation);
+    record(
+      "council history: returning member picks the LIVE round (skips expired + stale-gen)",
+      live?.requestId === "history-live",
+      `picked=${live?.requestId ?? "none"} of ${history.length} rounds`,
+    );
+  }
 
   for (const d of devices) d.stop();
   await relay.close();

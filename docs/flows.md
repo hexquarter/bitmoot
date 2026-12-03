@@ -162,6 +162,15 @@ coordinator that lies about the context fails the round — every member
 device checks the proposal itself. No button press is part of the
 protocol: the manual controls are recovery paths, not the flow.
 
+**Rounds have a visible window.** Every quorum request (30083) carries
+`expiresAt`; a member can tell from the event alone whether the round is
+still WAITING for signatures (time left, payment settles if the Mth
+contribution arrives in time) or EXPIRED (nothing was signed; the payment
+must be re-requested). Members decline expired requests, and expired
+requests accept nothing — fail closed. A passed-but-unexecuted proposal
+with an expired round simply stays pending; the 9705 Execution record is
+the public "it settled" marker.
+
 **USDB payments** settle the same way but sign with **threshold Schnorr**
 over the identity shares (`prepareTokenTransaction` → identity_commit /
 token_transfer rounds) — the session device never holds enough identity
