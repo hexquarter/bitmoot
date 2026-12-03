@@ -41,15 +41,12 @@ import {
 import {
   aggregateUserNonceCommitment,
   aggregateUserPartial,
-  frostBindingFactor,
-  frostChallenge,
-  frostAggregateNonce,
   taprootTweakedShare,
-  userLagrangeWeight,
+  userFrostPublicParams,
   userNoncePiece,
   userPartialPiece,
-  type UserPartialContext,
 } from "../src/lib/council/committee-frost.ts";
+import { computeSparkUserPartial, tapTweakScalar } from "../src/lib/council/spark-user-frost.ts";
 import {
   createCouncilWalletDkg,
   InProcessCouncilTransport,
@@ -68,6 +65,35 @@ const results: { name: string; ok: boolean; note?: string }[] = [];
 function record(name: string, ok: boolean, note?: string): void {
   results.push({ name, ok, note });
   console.log(`${ok ? "✓" : "✗"} ${name}${note ? ` — ${note}` : ""}`);
+}
+
+function pt(hexStr: string) {
+  return secp256k1.ProjectivePoint.fromHex(hexStr);
+}
+
+/** The public even-Y adjustment sign for a leaf group verifying key: the
+ *  product of the two parity negations Spark's key-package chain applies
+ *  (untweaked parity × tweaked parity). Every participant's share — the
+ *  committee's and the operators' — is multiplied by this same sign. */
+function adjustmentSign(leafVk: Uint8Array): bigint {
+  const vk = pt(hex(leafVk));
+  const untweakedOdd = vk.toRawBytes(true)[0] === 3;
+  const vk1 = untweakedOdd ? vk.negate() : vk;
+  const t = tapTweakScalar(leafVk);
+  const vkTweaked = vk1.add(secp256k1.ProjectivePoint.BASE.multiply(t));
+  const tweakedOdd = vkTweaked.toRawBytes(true)[0] === 3;
+  let sign = 1n;
+  if (untweakedOdd) sign = -sign;
+  if (tweakedOdd) sign = -sign;
+  return sign;
+}
+
+function scalar(b: Uint8Array): bigint {
+  return scalarFromBytes(b);
+}
+
+function sBytes(v: bigint): Uint8Array {
+  return scalarToBytes(v);
 }
 
 function hex(bytes: Uint8Array): string {
@@ -316,108 +342,155 @@ for (const purpose of DKG_PURPOSES) {
 
 // ═══ B. Committee-FROST: the committee as the Spark user position ═══════════
 
-// Simulated Spark leaf-key composition: leaf secret x, poly f(t) = x + a·t
-// (degree 1, threshold 2), user = index 0 holding f(0) = x, operators at
-// indices 1..2 holding f(i). Signing set: user + 2 operators. The council
-// members (M=3) hold Shamir shares of the same even-Y signing secret —
-// these are the purpose-1 child shares the additive derivation produces.
+// The REAL Spark leaf composition (from the operator source):
+//   leaf_VK = owner_share·G + operator_group_VK   (a running sum)
+//   the user signs in a singleton group (λ_u = 1) with the owner share;
+//   the operators hold Feldman shares of their group's key.
+// The council members (M=3) hold Shamir shares of the owner share — the
+// committee's aggregated z_u must equal what the single-party SDK would
+// produce (computeSparkUserPartial = the byte-compat-validated formula).
 
 {
   // The round retries with FRESH nonces whenever the aggregate R has odd y
-  // (BIP-340 even-R rule) — the coordinator's job, mirrored from the
-  // identity rounds' internal restart loop.
+  // (BIP-340 even-R rule) — the coordinator's job.
   for (let attempt = 0; attempt < 8; attempt++) {
-    const x = scalarToBytes(scalarFromBytes(crypto.getRandomValues(new Uint8Array(32))));
-    let groupKey = secp256k1.getPublicKey(x, true);
-    let xSign = x;
-    if (groupKey[0] === 3) {
-      xSign = scalarToBytes(mod(-scalarFromBytes(x), CURVE_N));
-      groupKey = secp256k1.getPublicKey(xSign, true);
-    }
-    const aBig = scalarFromBytes(crypto.getRandomValues(new Uint8Array(32)));
-    const f = (t: bigint): Uint8Array => scalarToBytes(mod(scalarFromBytes(xSign) + aBig * t, CURVE_N));
+    // The owner share (the user position's FROST key) and the operator group.
+    const ownerShare = scalarToBytes(scalarFromBytes(crypto.getRandomValues(new Uint8Array(32))));
+    const ownerVk = secp256k1.getPublicKey(ownerShare, true);
+    const opsGroupSecret = scalarToBytes(scalarFromBytes(crypto.getRandomValues(new Uint8Array(32))));
+    const opsGroupVk = secp256k1.getPublicKey(opsGroupSecret, true);
+    const leafVk = pt(hex(ownerVk)).add(pt(hex(opsGroupVk))).toRawBytes(true);
+    const message = sha256(new TextEncoder().encode("council-frost: leaf spend"));
 
-    const message = sha256(new TextEncoder().encode("council-frost: validation leaf spend"));
-    const operatorIndices = [1, 2];
-    const signingIndices = [0, ...operatorIndices];
+    // Operators: degree-1 Feldman split of the operator group secret across
+    // three operators (threshold 2); the signing set uses two of them.
+    const operatorIds = [1, 2, 3].map((i) => hex(sha256(new TextEncoder().encode(`so-${i}`))));
+    const aPoly = scalarFromBytes(crypto.getRandomValues(new Uint8Array(32)));
+    const opShareOf = (index: number): Uint8Array =>
+      scalarToBytes(mod(scalarFromBytes(opsGroupSecret) + aPoly * BigInt(index), CURVE_N));
+    const signingOpIds = [operatorIds[0], operatorIds[1]];
+    const signingOpShares = [opShareOf(1), opShareOf(2)];
 
-    // Council members' shares of the signing secret (simulated child shares).
-    const memberShares = splitScalarWithCommitments(xSign, M, INDICES).shares.slice(0, M);
+    // Council members hold Shamir shares of the owner share (M=3 of 5).
+    const memberShares = splitScalarWithCommitments(ownerShare, M, INDICES).shares.slice(0, M);
 
-    // Nonces: operators single-party; the USER's nonces are threshold-generated
-    // (M pieces; the scalars never exist in one place).
-    const opNonces = operatorIndices.map(() => userNoncePiece());
+    // Nonces: operators single-party; the USER's nonces are threshold-generated.
+    const opNonces = signingOpShares.map(() => userNoncePiece());
     const memberPieces = memberShares.map((share) => ({ index: share.index, ...userNoncePiece() }));
     const userCommitment = aggregateUserNonceCommitment(memberPieces);
 
-    const participantCommitments = new Map<number, { hiding: Uint8Array; binding: Uint8Array }>();
-    participantCommitments.set(0, userCommitment);
-    operatorIndices.forEach((index, i) =>
-      participantCommitments.set(index, { hiding: opNonces[i].hiding, binding: opNonces[i].binding }));
+    const statechainCommitments: Record<string, { hiding: Uint8Array; binding: Uint8Array }> = {};
+    signingOpIds.forEach((id, i) => {
+      statechainCommitments[id] = { hiding: opNonces[i].hiding, binding: opNonces[i].binding };
+    });
 
-    const context: UserPartialContext = { signingIndices, participantCommitments, message, groupKey };
+    const context = userFrostPublicParams({
+      verifyingKey: leafVk,
+      message,
+      statechainCommitments,
+      selfCommitment: userCommitment,
+    });
 
     // Even-R gate: restart with fresh nonces if the aggregate nonce is odd-y.
-    if (frostAggregateNonce(context)[0] === 3) continue;
+    if (context.rParityOdd) continue;
 
-    // Member pieces: π_j = d_j + ρ_0·e_j + λ_0·c·λ'_j·w_j
+    // The public even-Y chain: Spark's key package adjusts EVERY
+    // participant's share by the same public sign (the leaf VK's parity and
+    // its tweak's parity). The members apply it to their own shares.
+    const adjSign = adjustmentSign(leafVk);
+    const adjustedMemberShares = memberShares.map((share) =>
+      scalarToBytes(mod(adjSign * scalar(share.v), CURVE_N)));
+
+    // Member pieces: π_j = d'_j + ρ_u·e'_j + c·λ'_j·w_j
     const pieces = memberPieces.map((piece, i) =>
       userPartialPiece({
         index: piece.index,
-        share: memberShares[i].v, // group key is even-Y already
+        share: adjustedMemberShares[i],
         ownNoncePiece: piece,
         context,
         memberIndices: memberPieces.map((p) => p.index),
       }));
     const userPartial = aggregateUserPartial(pieces);
 
-    // Omniscient check: z_u equals what a single user with the SUM nonces and
-    // the full secret would compute.
-    const dU = memberPieces.reduce((acc, p) => mod(acc + scalarFromBytes(p.d), CURVE_N), 0n);
-    const eU = memberPieces.reduce((acc, p) => mod(acc + scalarFromBytes(p.e), CURVE_N), 0n);
-    const rho0 = frostBindingFactor(0, context);
-    const c = frostChallenge(context);
-    const lambda0 = userLagrangeWeight(context);
-    const zURef = scalarToBytes(mod(
-      dU + rho0 * eU + lambda0 * c * scalarFromBytes(xSign),
-      CURVE_N,
-    ));
+    // Omniscient check: z_u equals the single-party SDK partial for the same
+    // nonces and the full owner share (computeSparkUserPartial is the
+    // byte-compat-validated formula — see spark-frost-oracle.ts).
+    const dU = memberPieces.reduce((acc, p) => mod(acc + scalar(p.d), CURVE_N), 0n);
+    const eU = memberPieces.reduce((acc, p) => mod(acc + scalar(p.e), CURVE_N), 0n);
+    const zURef = hex(
+      computeSparkUserPartial({
+        x: ownerShare,
+        verifyingKey: leafVk,
+        message,
+        statechainCommitments,
+        selfCommitment: userCommitment,
+        nonces: { d: sBytes(dU), e: sBytes(eU) },
+      }),
+    );
     record(
       "7. committee pieces aggregate to the exact single-user partial",
-      hex(userPartial) === hex(zURef),
+      hex(userPartial) === zURef,
     );
 
-    // Mask check: what a SINGLE-party user leaks (x from z_u given d, e) is NOT
-    // computable from the committee's z_u: z_u − λ_0·c·x ≠ 0 — the threshold
-    // nonce sum stands between the coordinator and the secret.
+    // Mask check: z_u − c·x ≠ 0 — the threshold nonce sum stands between the
+    // coordinator and the owner share.
     const mask = mod(
-      scalarFromBytes(userPartial) - lambda0 * c % CURVE_N * scalarFromBytes(xSign),
+      scalar(userPartial) - context.c * scalarFromBytes(ownerShare),
       CURVE_N,
     );
     record("7b. z_u is nonce-masked (secret not directly extractable)", mask !== 0n);
 
-    // Operator partials (single-party math, exactly what the WASM computes).
-    const opPartials = operatorIndices.map((index, i) => {
-      const rho = frostBindingFactor(index, context);
+    // Operator partials (what Spark's own operator code computes):
+    // z_op = d_op + ρ_op·e_op + λ_op·s_op_eff·c, where the operator's
+    // signing share carries the TWEAK term (it rides with the statechain
+    // group): s_op_eff = adjSign₂·(s_op + t), t = TapTweak(xOnly(leafVk)).
+    const c = context.c;
+    const tweakTerm = tapTweakScalar(leafVk);
+    const tweakedOdd = context.vkUsed[0] === 3 ? pt(hex(context.vkUsed)).equals(pt(hex(leafVk))) : false;
+    void tweakedOdd;
+    const adjSign2 = mod(-((context.rParityOdd ? -1n : 1n) * 0n + 0n) + (context.rParityOdd ? 0n : 0n), CURVE_N); // replaced below
+    // adjSign₂ = the sign applied at pre_sign (tweaked-parity negation):
+    const adjSign2Real = (() => {
+      // VK_USED = adjSign₂·(adjSign₁·leafVk + t·G) → recover adjSign₂ from
+      // the components we already have.
+      const untweakedOdd = leafVk[0] === 3;
+      const vk1 = untweakedOdd ? pt(hex(leafVk)).negate() : pt(hex(leafVk));
+      const vkTweaked = vk1.add(secp256k1.ProjectivePoint.BASE.multiply(tweakTerm));
+      return vkTweaked.toRawBytes(true)[0] === 3 ? -1n : 1n;
+    })();
+    void adjSign2;
+    const opPartials = signingOpShares.map((share, i) => {
       const nonce = opNonces[i];
-      const share = f(BigInt(index));
-      const lambda = lagrangeCoefficients(0n, signingIndices.map((s) => BigInt(s)))[
-        signingIndices.indexOf(index)
-      ];
-      return scalarToBytes(mod(
-        scalarFromBytes(nonce.d) + rho * scalarFromBytes(nonce.e) + lambda * c * scalarFromBytes(share),
+      const rho = context.rhos.get(signingOpIds[i])!;
+      const lambda = lagrangeCoefficients(0n, [1n, 2n])[i];
+      // s_op_eff = adjSign·s_op + adjSign₂·t — the base carries BOTH parity
+      // negations (even-1 keyed on the untweaked VK, even-2 on the tweaked),
+      // while the tweak term only carries the even-2 sign.
+      const sOpEff = mod(adjSign * scalar(share) + adjSign2Real * tweakTerm, CURVE_N);
+      return sBytes(mod(
+        scalar(nonce.d) + rho * scalar(nonce.e) + lambda * c * sOpEff,
         CURVE_N,
       ));
     });
 
-    // Aggregate: z = z_u + Σ z_op; R = Σ (D_i + ρ_i·E_i).
-    const R = frostAggregateNonce(context);
-    let z = scalarFromBytes(userPartial);
-    for (const opPartial of opPartials) z = mod(z + scalarFromBytes(opPartial), CURVE_N);
+    // Aggregate: z = z_u + Σ z_op; the leaf's group commitment R rebuilds
+    // from the commitments + the public ρ values.
+    let R = secp256k1.ProjectivePoint.ZERO;
+    for (const id of signingOpIds) {
+      const rho = context.rhos.get(id)!;
+      R = R.add(pt(hex(statechainCommitments[id].hiding)))
+        .add(pt(hex(statechainCommitments[id].binding)).multiply(rho));
+    }
+    R = R.add(pt(hex(userCommitment.hiding))).add(pt(hex(userCommitment.binding)).multiply(context.rhoU));
+    let z = scalar(userPartial);
+    for (const opPartial of opPartials) z = mod(z + scalar(opPartial), CURVE_N);
+    const rBytes = R.toRawBytes(true);
+    const evenR = rBytes[0] === 3 ? R.negate().toRawBytes(true) : rBytes;
+    const evenLeafVk = context.vkUsed;
     const signature = new Uint8Array(64);
-    signature.set(R.slice(1, 33), 0);
-    signature.set(scalarToBytes(z), 32);
-    const valid = schnorr.verify(signature, message, groupKey.slice(1, 33));
+    signature.set(evenR.slice(1, 33), 0);
+    signature.set(sBytes(z), 32);
+    const valid = schnorr.verify(signature, message, evenLeafVk.slice(1, 33));
     record("8. committee user + operator partials → valid BIP-340 leaf signature", valid);
     break;
   }

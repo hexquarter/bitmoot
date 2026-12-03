@@ -1,6 +1,6 @@
 # Council v2 — threshold-native Spark wallet
 
-> **Status: Phases 1–3 implemented and validated; Nostr/session wiring live.**
+> **Status: Phases 1–3 implemented and validated; the BYTE-COMPAT GATE IS CLOSED.**
 > - Phase 1 (`threshold-derive.ts`): purpose keys shared M-of-N at genesis,
 >   every runtime key derived additively on the shares — validated 14/14 by
 >   `scripts/council-threshold-derive.ts`.
@@ -25,11 +25,27 @@
 >   ECDH pieces pass member-to-member encrypted in a randomized order, a
 >   random final member decrypts, acts as one-time dealer, and wipes the
 >   plaintext — chain math validated (10/10, check 5).
-> - REMAINING (operator-stack gated): Spark FROST byte-compat for the
->   committee user position + the ECIES KDF adapter (one joint validation
->   run on the regtest docker stack, then the `signer.ts` FROST-job rewire);
->   Phase 4 identity ECDSA → Spark `MpcTransferPackage` / threshold-ECDSA
->   (external protocol dependency).
+> - **BYTE-COMPAT GATE CLOSED** (`spark-user-frost.ts`): the committee's
+>   user position is now BYTE-IDENTICAL to the shipped spark-sdk
+>   implementation — 10/10 fixtures in `scripts/spark-frost-oracle.ts`
+>   (both parities, 1–8 operators), formulas extracted from the shipped
+>   implementation's own source chain (spark-sdk TS/WASM bindings +
+>   frost-secp256k1-tr @ lightsparkdev/frost 0248c4b). Notable quirks
+>   matched exactly: elliptic-curve 0.13's `hash_to_field` skips b_0 in the
+>   OKM and hashes b_0 directly into b_1 (no XOR); the user identifier is
+>   `Identifier::derive("user")`; λ_u = 1 (singleton user group); the
+>   TapTweak rides with the statechain group, not the user's share; the
+>   BIP-340 even-Y chain applies per-participant (untweaked × tweaked
+>   parity negations).
+> - ECIES adapter closed too: `decryptFromSharedPoint` decrypts the shipped
+>   `encryptEcies` output from the ECDH shared point alone — 5/5 in
+>   `scripts/spark-ecies-oracle.ts` (the `ecies` 0.2.x format: uncompressed
+>   ephemeral key, uncompressed HKDF points, 16-byte nonce, HKDF over
+>   ephemeral_pk ‖ shared_point).
+> - REMAINING: the `signer.ts` FROST-job rewire onto the committee path
+>   (formulas proven; now an engineering task validated by the regtest
+>   suite), Phase 4 identity ECDSA → Spark `MpcTransferPackage` /
+>   threshold-ECDSA (external protocol dependency).
 
 Target: every Spark/Lightning/USDB operation computed on **shares**, with the
 seed (and every runtime key) never assembled by any single device — not even
