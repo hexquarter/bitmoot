@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { ArrowRight, Building2, Plus, Send, ShieldCheck, Users, Vote } from "lucide-react";
@@ -10,6 +10,7 @@ import { profileLabel, profileSubtitle, useProfile, useProfiles } from "../../li
 import { useSettings } from "../../lib/settings";
 import { Badge, Button, Card, Field, Input, PageHeader } from "../../components/ui";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
+import { DkgCeremonyPanel, DkgCheckingCard, DkgRepairPanel } from "../../components/DkgCeremonyPanel";
 import { captureEvent } from "../../lib/analytics";
 
 const relationLabel = {
@@ -88,6 +89,14 @@ function OrgSetupPanel({ onCreated }: { onCreated: (mode: "standard" | "dkg") =>
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [walletMode, setWalletMode] = useState<"standard" | "dkg">("standard");
+
+  // Discovery runs once on mount — an invitee who is already signed in when
+  // the creator publishes the org would otherwise never see it without a
+  // manual refresh. Re-run discovery periodically while the panel is open.
+  useEffect(() => {
+    const timer = setInterval(reload, 30_000);
+    return () => clearInterval(timer);
+  }, [reload]);
 
   const submitCreate = async () => {
     if (!name.trim()) return toast.error("Give your organization a name");
@@ -351,8 +360,48 @@ export function AppIndexPage() {
   const [created, setCreated] = useState(false);
   const [createdWalletMode, setCreatedWalletMode] = useState<"standard" | "dkg">("standard");
   const [showOrgPanel, setShowOrgPanel] = useState(false);
+  const [dkgPending, setDkgPending] = useState(false);
+  const [dkgChecking, setDkgChecking] = useState(true);
+  const [walletExists, setWalletExists] = useState<boolean | undefined>(undefined);
   // Unconditional: hooks must run before any early return below.
   const activityProfiles = useProfiles([...new Set(org.activity.map((item) => item.author))]);
+
+  // Pending founding ceremony (DKG wallets) or missing council wallet? Both
+  // relay checks run in parallel — a founding member's first stop after
+  // signing in is the contribute card right here on the org home.
+  useEffect(() => {
+    // Deferred to a microtask: state updates land outside the effect commit.
+    void Promise.resolve().then(async () => {
+      try {
+        const hasAccess = org.myRole === "admin" || org.myRole === "member";
+        if (!org.orgPubkey || !hasAccess) {
+          setDkgPending(false);
+          setWalletExists(undefined);
+          return;
+        }
+        const { getAuth } = await import("../../lib/auth");
+        const current = getAuth().signer;
+        if (!current) return;
+        const session = await import("../../lib/council/session");
+        const [pending, wallet] = await Promise.all([
+          session.hasPendingDkgCeremony(current.pubkey),
+          session.hasCouncilWallet(org.orgPubkey),
+        ]);
+        // A published wallet config means the ceremony is DONE — old
+        // announcement events stay on the relays forever and would otherwise
+        // keep the ceremony card (and its loading state) looping.
+        setDkgPending(pending && !wallet);
+        setWalletExists(wallet);
+        console.info("[bitmoot] home dkg state:", { pending, wallet });
+      } catch {
+        setDkgPending(false);
+        setWalletExists(undefined);
+      } finally {
+        setDkgChecking(false);
+      }
+    });
+  }, [org.myRole, org.orgPubkey]);
+
   if (created) return <CreatedOrgCard onDone={() => setCreated(false)} walletMode={createdWalletMode} />;
 
   const hasOrgAccess = org.myRole === "admin" || org.myRole === "member";
@@ -391,6 +440,14 @@ export function AppIndexPage() {
       />
 
       <OrgWalletNote org={org} compact />
+
+      {dkgChecking ? (
+        <DkgCheckingCard />
+      ) : dkgPending ? (
+        <DkgCeremonyPanel onReady={() => { setDkgPending(false); setWalletExists(true); }} />
+      ) : (
+        <DkgRepairPanel pending={false} walletExists={walletExists} onStarted={() => setDkgPending(true)} />
+      )}
 
       <Card className="overflow-hidden">
         <button

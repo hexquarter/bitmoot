@@ -12,7 +12,7 @@ import {
   recordPaymentExecution, requireApprovedPayment, unlockTreasury, useOrg,
   type PaymentMethod, type ProposalView,
 } from "../../lib/org";
-import { connectActiveOrgWallet, isCouncilOrg } from "../../lib/council/session";
+import { connectActiveOrgWallet, isCouncilOrg, isCouncilWalletOrg } from "../../lib/council/session";
 import {
   createOrgLightningInvoice, getOrgBalances, getOrgTransfers,
   payOrgLightningInvoice, sendUsdb, withdrawOnchain, formatUsdb,
@@ -140,7 +140,10 @@ export function PaymentsPage() {
     if (!canManage) return;
     setBusy("unlock");
     try {
-      if (isCouncilOrg()) {
+      // A founding member who hasn't contributed yet holds no share, so
+      // isCouncilOrg() is false — but unlocking must still take the council
+      // path: it contributes to the ceremony (and finalizes when complete).
+      if (await isCouncilWalletOrg()) {
         const { requireSigner } = await import("../../lib/auth");
         const { unlockCouncilTreasury, openCouncilSession } = await import("../../lib/council/session");
         const s = requireSigner();

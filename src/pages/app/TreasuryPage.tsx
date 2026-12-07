@@ -5,7 +5,7 @@ import {
   ArrowUpRight, ArrowDownRight, Copy, ExternalLink, Shield, Zap, Lock, Unlock, RefreshCw, Vault, Flame, Send,
 } from "lucide-react";
 import { useOrg, unlockTreasury, sweepExcessToVault, updateTreasuryPolicy, advanceVaultMigration, proposeConfigChange, rotateWalletSeed } from "../../lib/org";
-import { connectActiveOrgWallet, isCouncilOrg } from "../../lib/council/session";
+import { connectActiveOrgWallet, isCouncilWalletOrg } from "../../lib/council/session";
 import type { CouncilState } from "../../lib/council/committee";
 import {
   getOrgBalances, getOrgStaticDepositAddress, getOrgTransfers, getOrgSparkAddress,
@@ -14,7 +14,7 @@ import {
 } from "../../lib/spark";
 import { fetchAddressBalance, fetchUtxos, explorerUiBase } from "../../lib/vault";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
-import { DkgCeremonyPanel } from "../../components/DkgCeremonyPanel";
+import { DkgCeremonyPanel, DkgCheckingCard, DkgRepairPanel } from "../../components/DkgCeremonyPanel";
 
 function fmtSats(n: bigint): string {
   return Number(n).toLocaleString("en-US");
@@ -40,6 +40,9 @@ export function TreasuryPage() {
   const [capInput, setCapInput] = useState("");
   const [showReceive, setShowReceive] = useState(false);
   const [dkgPending, setDkgPending] = useState(false);
+  const [dkgChecking, setDkgChecking] = useState(true);
+  const [walletExists, setWalletExists] = useState<boolean | undefined>(undefined);
+  const [unlockStep, setUnlockStep] = useState<string | null>(null);
   const [thresholdInput, setThresholdInput] = useState("");
   const [confirmRotate, setConfirmRotate] = useState(false);
 
@@ -76,8 +79,10 @@ export function TreasuryPage() {
     setBusy("refresh");
     try {
       // Council orgs: connects through the M-of-N session (a round opens it
-      // on demand). Legacy orgs: the seed path.
-      const wallet = await connectActiveOrgWallet();
+      // on demand). Legacy orgs: the seed path. The progress callback drives
+      // the status line — after a page refresh this re-opens the session
+      // silently, so the steps must stay visible.
+      const wallet = await connectActiveOrgWallet((label) => setUnlockStep(label));
       const [b, deposit, spark, lnAddr, txs] = await Promise.all([
         getOrgBalances(wallet),
         getOrgStaticDepositAddress(wallet),
@@ -95,6 +100,7 @@ export function TreasuryPage() {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
+      setUnlockStep(null);
     }
   }, [canManage, org.config?.name]);
 
@@ -105,23 +111,37 @@ export function TreasuryPage() {
   }, [org.walletReady, refresh]);
 
   // Pending founding ceremony? Show the DKG panel for creators and members
-  // alike until the wallet exists.
+  // alike until the wallet exists. Both relay checks run in parallel; the
+  // repair panel reuses the wallet result instead of re-querying.
   useEffect(() => {
-    if (org.walletReady || !org.orgPubkey) {
-      setDkgPending(false);
-      return;
-    }
-    void (async () => {
+    // Deferred to a microtask: state updates land outside the effect commit.
+    void Promise.resolve().then(async () => {
       try {
+        if (org.walletReady || !org.orgPubkey) {
+          setDkgPending(false);
+          setWalletExists(undefined);
+          return;
+        }
         const signer = (await import("../../lib/auth")).getAuth().signer;
         if (!signer) return;
         const session = await import("../../lib/council/session");
-        const pending = await session.hasPendingDkgCeremony(signer.pubkey);
-        setDkgPending(pending);
+        const [pending, wallet] = await Promise.all([
+          session.hasPendingDkgCeremony(signer.pubkey),
+          session.hasCouncilWallet(org.orgPubkey),
+        ]);
+        // A published wallet config means the ceremony is DONE — old
+        // announcement events stay on the relays forever and would otherwise
+        // keep the ceremony panel (and its finalize retry) looping.
+        setDkgPending(pending && !wallet);
+        setWalletExists(wallet);
+        console.info("[bitmoot] treasury dkg state:", { pending, wallet, walletReady: org.walletReady });
       } catch {
         setDkgPending(false);
+        setWalletExists(undefined);
+      } finally {
+        setDkgChecking(false);
       }
-    })();
+    });
   }, [org.walletReady, org.orgPubkey]);
 
   const vaultAddress = org.vault?.address;
@@ -139,12 +159,15 @@ export function TreasuryPage() {
     if (!canManage) return;
     setBusy("unlock");
     try {
-      if (isCouncilOrg()) {
+      // A founding member who hasn't contributed yet holds no share, so
+      // isCouncilOrg() is false — but unlocking must still take the council
+      // path: it contributes to the ceremony (and finalizes when complete).
+      if (await isCouncilWalletOrg()) {
         const { requireSigner } = await import("../../lib/auth");
         const { unlockCouncilTreasury, openCouncilSession } = await import("../../lib/council/session");
         const signer = requireSigner();
-        await unlockCouncilTreasury(signer);
-        await openCouncilSession(signer);
+        await unlockCouncilTreasury(signer, setUnlockStep);
+        await openCouncilSession(signer, setUnlockStep);
         toast.success("Council wallet unlocked — M-of-N session open");
       } else {
         await unlockTreasury();
@@ -154,6 +177,7 @@ export function TreasuryPage() {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
+      setUnlockStep(null);
     }
   };
 
@@ -338,7 +362,17 @@ export function TreasuryPage() {
         )}
       </div>
 
-      {dkgPending && <DkgCeremonyPanel onReady={() => window.location.reload()} />}
+      {dkgPending && <DkgCeremonyPanel onReady={() => { setDkgPending(false); setWalletExists(true); }} />}
+
+      {!dkgPending && canManage && !org.walletReady && org.orgPubkey && (
+        dkgChecking ? (
+          <DkgCheckingCard />
+        ) : (
+          <DkgRepairPanel pending={false} walletExists={walletExists} onStarted={() => setDkgPending(true)} />
+        )
+      )}
+
+      {unlockStep && <DkgCheckingCard label={unlockStep} tag="COUNCIL WALLET" />}
 
       {!dkgPending && <OrgWalletNote org={org} />}
 
