@@ -72,6 +72,7 @@ export function Index() {
           <a className="text-ink-mid hover:text-ink-hi" href="#stack">The stack</a>
           <a className="text-ink-mid hover:text-ink-hi" href="#how-it-works">How it works</a>
           <a className="text-ink-mid hover:text-ink-hi" href="#self-sovereign">Self-sovereign</a>
+          <a className="text-ink-mid hover:text-ink-hi" href="#faq">Pricing &amp; FAQ</a>
           <Link className="text-ink-mid hover:text-ink-hi" to="/docs">Docs</Link>
         </nav>
         <Link className={`${label} border-l border-rule-strong pl-6 text-ink-mid hover:text-ink-hi`} to="/auth">
@@ -186,7 +187,7 @@ export function Index() {
         </div>
         <div className="border-r border-rule py-[22px] pr-[25px] last:border-r-0 [&:nth-child(n+2)]:pl-[25px] max-[800px]:[&:nth-child(2)]:border-r-0 max-[800px]:[&:nth-child(n+3)]:border-t max-[800px]:[&:nth-child(3)]:pl-0 max-[800px]:[&:nth-child(4)]:pl-[25px]">
           <strong className="block font-mono text-[23px] font-normal">1%</strong>
-          <span className="font-mono text-xs tracking-[.1em] text-ink-low">A SMALL FEE ON EACH VALIDATED PAYMENT KEEPS THE LIGHTS ON.</span>
+          <span className="font-mono text-xs tracking-[.1em] text-ink-low">CAPPED PROTOCOL FEE ON EACH VALIDATED PAYMENT KEEPS THE LIGHTS ON.</span>
         </div>
       </section>
 
@@ -338,15 +339,54 @@ export function Index() {
         </div>
       </section>
 
+      <section className={sectionPad} id="faq" aria-labelledby="faq-title">
+        <div className="mb-[62px]">
+          <div className={`text-sats ${label}`}>05 / PRICING &amp; FAQ</div>
+          <h2 id="faq-title" className={`my-[26px] ${sectionTitle}`}>
+            Open where it should be.<br />
+            <em className="font-serif text-sats">Priced when money moves.</em>
+          </h2>
+          <p className="max-w-[52ch] text-[17px] text-ink-mid">
+            Nostr is free. Your keys are yours. The only fee is on payments — visible on every
+            proposal, capped, paid in bitcoin from your own wallet.
+          </p>
+        </div>
+        <div className="border-t border-rule max-[800px]:mt-[50px]">
+          {[
+            ["What does BitMoot cost?",
+              "Joining, governing and holding are free. Moving money carries a protocol fee of ~1%, paid in bitcoin or USDB from the org's own wallet, and capped on large on-chain withdrawals. Every proposal shows the fee before the vote — a council approves both the payment and the fee, in the open."],
+            ["Why a fee if the software is open?",
+              "Because coordinating a live council costs real resources: relays, quorum rounds, maintenance and support. The fee is only charged when your organization moves money — if nothing moves, you pay nothing."],
+            ["Subscriptions? Seats? Custody?",
+              "None. No accounts to pay for, no seats to count, no custody — ever. Your org's keys belong to your org."],
+            ["Can I self-host or fork it?",
+              "Yes. The client is open source and the coordination layer is Nostr — permissionless by design. The fee destination is deployment-level configuration, so forks stay fully functional. Most orgs choose the maintained deployment for reliability, updates and support."],
+            ["Does anyone hold a seed?",
+              "In advanced mode, no — and never. The council wallet's keys are generated jointly by the founding council (distributed key generation): no seed is written down, exported or held by any device, including ours. Every payment needs live quorum from M council members."],
+            ["What can I pay with?",
+              "Outbound: Lightning (instant), on-chain Bitcoin, and USDB stable dollars for payroll-like payments. Inbound: a reusable Lightning address, a static Bitcoin address and a Spark address — none of them expire."],
+          ].map(([question, answer]) => (
+            <details className="group border-b border-rule" key={question}>
+              <summary className="grid cursor-pointer list-none grid-cols-[40px_1fr] items-baseline gap-7 py-[22px] [&::-webkit-details-marker]:hidden">
+                <b className="font-normal font-mono text-sm text-sats transition-transform duration-150 group-open:rotate-45">+</b>
+                <h3 className="text-[19px] font-medium leading-snug tracking-[-0.02em] group-hover:text-ink-hi">{question}</h3>
+              </summary>
+              <p className="m-0 max-w-[60ch] pb-[26px] pl-[67px] text-base leading-[1.6] text-ink-mid max-[800px]:pl-[40px]">{answer}</p>
+            </details>
+          ))}
+        </div>
+      </section>
+
       <section className={`grid grid-cols-2 items-start gap-[50px] ${sectionPad} max-[800px]:block`} id="start" aria-labelledby="signup-title">
         <div>
-          <div className={`text-sats ${label}`}>05 / ACCESS</div>
+          <div className={`text-sats ${label}`}>06 / ACCESS</div>
           <h2 id="signup-title" className={sectionTitle}>
             Bring a group.<br />
             <em className="font-serif text-sats">Keep the keys.</em>
           </h2>
           <p className="mt-[26px] max-w-[34ch] text-[17px] leading-[1.6] text-ink-mid">
-            Free to use. No subscriptions, no custody, no seats to count.
+            Free to govern. Payments carry a small, capped protocol fee — shown on every
+            proposal, paid in bitcoin. No subscriptions, no custody, no seats to count.
           </p>
         </div>
         <div className="grid max-w-[540px] justify-items-start gap-[18px] pt-[23px] max-[800px]:pt-[45px]">
@@ -356,6 +396,7 @@ export function Index() {
             <li>PASSKEY OR RECOVERY KEY — KEYS NEVER LEAVE THE DEVICE</li>
             <li>OPERATIONAL WALLET + M-OF-N RESERVE FROM DAY ONE</li>
             <li>GOVERNANCE BY VOTE — EVEN THE ORG'S OWN RULES</li>
+            <li>~1% PROTOCOL FEE, CAPPED — SHOWN BEFORE THE VOTE</li>
           </ul>
         </div>
       </section>
