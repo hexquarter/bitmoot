@@ -312,8 +312,9 @@ export async function fetchDkgCeremonyStatus(
 export async function contributeToPendingDkgCeremony(
   signer: NostrSigner,
   orgPubkeyOverride?: string,
+  onProgress?: import("./dkg-nostr").DkgProgressCallback,
 ): Promise<void> {
-  await maybeContributePendingDkg(signer, orgPubkeyOverride);
+  await maybeContributePendingDkg(signer, orgPubkeyOverride, onProgress);
 }
 
 /**
@@ -325,6 +326,7 @@ export async function contributeToPendingDkgCeremony(
 export async function finalizeCouncilDkg(
   signer: NostrSigner,
   orgPubkeyOverride?: string,
+  onProgress?: import("./dkg-nostr").DkgProgressCallback,
 ): Promise<CouncilTreasuryInfo> {
   const orgPubkey = getActiveOrgPubkey() ?? orgPubkeyOverride;
   if (!orgPubkey) throw new Error("No active org");
@@ -346,9 +348,10 @@ export async function finalizeCouncilDkg(
       Boolean(p?.plan.npubs?.includes(signer.pubkey)))
     .sort((a, b) => b.event.created_at - a.event.created_at)[0];
   if (!pending) throw new Error("No pending founding ceremony for this member");
+  onProgress?.({ step: "prepare", members: pending.plan.npubs.length });
 
   const device = dkgDevice(signer);
-  const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, pending.plan, { timeoutMs: 90_000 });
+  const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, pending.plan, { timeoutMs: 90_000, onProgress });
   if (!assembled.purposes) throw new Error("DKG assembly produced no purpose keys");
 
   // Config already published (another member finalized first)? Don't publish
@@ -368,7 +371,7 @@ export async function finalizeCouncilDkg(
     return { state: existing };
   }
 
-  const state = await dkgNostr.finalizeDkgCreation(device, pending.plan, assembled.purposes, orgPubkey);
+  const state = await dkgNostr.finalizeDkgCreation(device, pending.plan, assembled.purposes, orgPubkey, { onProgress });
 
   saveStoredShare(orgPubkey, {
     generation: state.generation,
@@ -383,11 +386,25 @@ export async function finalizeCouncilDkg(
   return { state };
 }
 
+/**
+ * A device signEvent that defaults `created_at`. nostr-tools' finalizeEvent —
+ * what local (passkey/nsec) signers use — does not fill the timestamp in, and
+ * its serializer rejects events without one ("can't serialize event with wrong
+ * or missing properties"), so ceremony templates that omit it must get it here.
+ */
+export function deviceSignEvent(signer: NostrSigner) {
+  return (template: { kind: number; tags: string[][]; content: string; created_at?: number }) =>
+    signer.signEvent({
+      ...template,
+      created_at: template.created_at ?? Math.floor(Date.now() / 1000),
+    });
+}
+
 function dkgDevice(signer: NostrSigner) {
   return {
     signer: {
       pubkey: signer.pubkey,
-      signEvent: signer.signEvent.bind(signer),
+      signEvent: deviceSignEvent(signer),
       nip44EncryptTo: signer.nip44EncryptTo.bind(signer),
       nip44DecryptFrom: signer.nip44DecryptFrom.bind(signer),
     },
@@ -404,6 +421,7 @@ function dkgDevice(signer: NostrSigner) {
 export async function maybeContributePendingDkg(
   signer: NostrSigner,
   orgPubkeyOverride?: string,
+  onProgress?: import("./dkg-nostr").DkgProgressCallback,
 ): Promise<void> {
   const orgPubkey = getActiveOrgPubkey() ?? orgPubkeyOverride;
   if (!orgPubkey) return;
@@ -424,6 +442,7 @@ export async function maybeContributePendingDkg(
       Boolean(p?.plan.npubs?.includes(signer.pubkey)))
     .sort((a, b) => b.event.created_at - a.event.created_at)[0];
   if (!pending) return;
+  onProgress?.({ step: "prepare", members: pending.plan.npubs.length });
 
   // Has this device already contributed?
   const mine = await query(
@@ -439,7 +458,7 @@ export async function maybeContributePendingDkg(
   });
   const device = dkgDevice(signer);
   if (!already) {
-    await dkgNostr.runDkgContributor(device, pending.event, pending.plan.npubs, pending.plan.threshold);
+    await dkgNostr.runDkgContributor(device, pending.event, pending.plan.npubs, pending.plan.threshold, undefined, onProgress);
   }
 
   // Config already published? Done.
@@ -448,7 +467,7 @@ export async function maybeContributePendingDkg(
     if (!loadStoredShare(orgPubkey)) {
       // A member unlocking after finalize: assemble their shares from the
       // relay events (the contributions remain queryable).
-      const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, pending.plan, { timeoutMs: 30_000 });
+      const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, pending.plan, { timeoutMs: 30_000, onProgress });
       saveStoredShare(orgPubkey, {
         generation: 1,
         index: pending.plan.npubs.indexOf(signer.pubkey) + 1,
@@ -483,8 +502,8 @@ export async function maybeContributePendingDkg(
   const contributed = pending.plan.npubs.filter((npub) => contributedAuthors.has(npub)).length;
   if (contributed < pending.plan.npubs.length) return;
 
-  const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, pending.plan, { timeoutMs: 60_000 });
-  await dkgNostr.finalizeDkgCreation(device, pending.plan, assembled.purposes, orgPubkey);
+  const assembled = await dkgNostr.assembleDkgMemberFromRelay(device, pending.plan, { timeoutMs: 60_000, onProgress });
+  await dkgNostr.finalizeDkgCreation(device, pending.plan, assembled.purposes, orgPubkey, { onProgress });
   saveStoredShare(orgPubkey, {
     generation: 1,
     index: pending.plan.npubs.indexOf(signer.pubkey) + 1,
@@ -525,6 +544,31 @@ function unhex(value: string): Uint8Array {
 
 // ─── state tracking ────────────────────────────────────────────────────────
 
+/**
+ * Org-scoped council-wallet existence check. Founding config events carry an
+ * `a` tag referencing the org (30078:<orgPubkey>:bitmoot) — unlike
+ * fetchCouncilState, which matches ANY org's config on the relays and would
+ * hide the "no wallet" UI for one org because another org has a wallet.
+ */
+export async function hasCouncilWallet(orgPubkey: string): Promise<boolean> {
+  const events = await query(
+    {
+      kinds: [Kind.CouncilConfig],
+      "#d": [CONFIG_D],
+      "#a": [`30078:${orgPubkey}:bitmoot`],
+    },
+    6_000,
+  );
+  return events.some((e) => {
+    try {
+      const state = JSON.parse(e.content) as CouncilState;
+      return Boolean(state?.threshold && state.members?.length);
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** Fetches the org's latest CouncilConfig, or null when this is a legacy org. */
 export async function fetchCouncilState(
   signerPubkey: string,
@@ -554,6 +598,24 @@ export function isCouncilOrg(): boolean {
   if (!orgPubkey) return false;
   const stored = loadStoredShare(orgPubkey);
   return stored !== null;
+}
+
+/**
+ * True when the active org's wallet should be opened through the COUNCIL
+ * path: this device holds a council share, OR the founding DKG ceremony is
+ * still open — a founding member who hasn't contributed yet holds no share
+ * (so isCouncilOrg() is false), but their unlock contributes and finalizes.
+ */
+export async function isCouncilWalletOrg(): Promise<boolean> {
+  if (isCouncilOrg()) return true;
+  const { getSigner } = await import("../auth.ts");
+  const signer = getSigner();
+  if (!signer) return false;
+  try {
+    return await hasPendingDkgCeremony(signer.pubkey);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -593,6 +655,8 @@ export interface CouncilSession {
 }
 
 let session: CouncilSession | null = null;
+/** The org the open session belongs to (sessions survive org switches). */
+let sessionOrgPubkey: string | null = null;
 
 /** True when this device holds a council share for the active org. */
 export function councilShareHeld(): boolean {
@@ -610,9 +674,33 @@ export function councilSessionActive(): boolean {
  * fetches + stores this member's encrypted share, and starts the device's
  * member listener (share rounds under the governance policy).
  */
-export async function unlockCouncilTreasury(signer: NostrSigner): Promise<void> {
+export async function unlockCouncilTreasury(
+  signer: NostrSigner,
+  onProgress?: (label: string) => void,
+): Promise<void> {
   const orgPubkey = getActiveOrgPubkey();
   if (!orgPubkey) throw new Error("No active org");
+  // Already open in THIS tab (e.g. the user unlocked, switched orgs, and
+  // switched back)? Re-locking would fail against our own held lock and
+  // report "another tab". Idempotent no-op instead.
+  if (session && sessionOrgPubkey === orgPubkey) return;
+  // Dedupe concurrent attempts: a second call while the first is still
+  // working would (a) fail against the first's held lock and (b) corrupt
+  // its release wiring, stranding the lock until the tab closed.
+  if (unlockInFlight) return unlockInFlight;
+  unlockInFlight = doUnlockWithLock(signer, orgPubkey, onProgress).finally(() => {
+    unlockInFlight = null;
+  });
+  return unlockInFlight;
+}
+
+let unlockInFlight: Promise<void> | null = null;
+
+async function doUnlockWithLock(
+  signer: NostrSigner,
+  orgPubkey: string,
+  onProgress?: (label: string) => void,
+): Promise<void> {
   // Multi-tab lock: one open council session per org per device. A second
   // tab would double-answer quorum requests with the same share index,
   // corrupting rounds (two responses for one member index).
@@ -623,21 +711,38 @@ export async function unlockCouncilTreasury(signer: NostrSigner): Promise<void> 
     // (which also tears the session down).
     let releaseLock: (() => void) | null = null;
     const released = new Promise<void>((resolve) => { releaseLock = resolve; });
-    sessionReleaseLock = releaseLock!;
     const lock = await (navigator as LocksNavigator).locks.request(
       lockName,
       { ifAvailable: true },
       async (lock) => {
         if (!lock) return null;
-        await doUnlock(signer, orgPubkey);
+        try {
+          await doUnlock(signer, orgPubkey, onProgress);
+        } catch (e) {
+          // Surface the REAL unlock error, not "another tab" — and don't
+          // strand the release promise (the lock must free up).
+          releaseLock!();
+          throw e;
+        }
+        // Session open, lock held — wire release only now, so a failed or
+        // concurrent attempt can never null out a live session's wiring.
+        sessionReleaseLock = releaseLock;
         await released; // hold until the session closes or the tab dies
         return lock;
       },
-    ).catch(() => null);
+    );
     if (lock === null) {
-      sessionReleaseLock = null;
+      // Include who actually holds the lock — without this the message is
+      // indistinguishable from a stale same-tab holder.
+      let held = "unknown";
+      try {
+        const snap = await (navigator as unknown as { locks: { query(): Promise<{ held: { name: string }[] }> } }).locks.query();
+        held = snap.held.map((l) => l.name).join(", ") || "none visible";
+      } catch {
+        /* query unsupported */
+      }
       throw new Error(
-        "This org's council wallet is already open in another tab of this device — close that tab or use it.",
+        `This org's council wallet is already open in another tab of this device (held lock: ${held}) — close that tab or use it.`,
       );
     }
     return;
@@ -645,7 +750,8 @@ export async function unlockCouncilTreasury(signer: NostrSigner): Promise<void> 
   await doUnlock(signer, orgPubkey);
 }
 
-/** Resolves the Web-Locks release promise for the open session, if any. */
+/** Resolves the Web-Locks release promise for the open session, if any.
+ *  Wired only AFTER the lock is held and the session is open. */
 let sessionReleaseLock: (() => void) | null = null;
 
 /** Minimal Web Locks shape (available in all modern browsers). */
@@ -655,11 +761,17 @@ interface LocksNavigator {
   };
 }
 
-async function doUnlock(signer: NostrSigner, orgPubkey: string): Promise<void> {
+async function doUnlock(
+  signer: NostrSigner,
+  orgPubkey: string,
+  onProgress?: (label: string) => void,
+): Promise<void> {
+  onProgress?.("Reading the council config from the relays");
   let state = await fetchCouncilState(signer.pubkey, orgPubkey);
   if (!state) {
     // No wallet yet — a pending DKG ceremony? Contribute (and finalize when
     // complete); the config may exist after this call.
+    onProgress?.("Contributing to the founding ceremony");
     await maybeContributePendingDkg(signer);
     state = await fetchCouncilState(signer.pubkey, orgPubkey);
     if (!state) {
@@ -675,12 +787,13 @@ async function doUnlock(signer: NostrSigner, orgPubkey: string): Promise<void> {
 
   let stored = loadStoredShare(orgPubkey);
   if (state.purposes && !state.commitments) {
-    await unlockDkgWallet(signer, orgPubkey, state, stored);
+    await unlockDkgWallet(signer, orgPubkey, state, stored, onProgress);
     return;
   }
 
   if (!stored || stored.generation < state.generation) {
     // Fetch our (possibly re-shared) envelope for the current generation.
+    onProgress?.("Decrypting your key share from the relays");
     const events = await query(
       { kinds: [SHARE_KIND], "#d": [`${CONFIG_D}:${signer.pubkey}`] },
       6_000,
@@ -714,6 +827,7 @@ async function doUnlock(signer: NostrSigner, orgPubkey: string): Promise<void> {
       `Your share is from generation ${stored.generation}; the council is at ${state.generation}. Ask the council to re-run rotation.`,
     );
   }
+  onProgress?.("Verifying your share against the council config");
   const seedShare: SeedShare = {
     index: stored.index,
     v1: unhex(stored.v1),
@@ -730,6 +844,7 @@ async function doUnlock(signer: NostrSigner, orgPubkey: string): Promise<void> {
     identitySecret: null,
     stopListener: startMemberListener(signer),
   };
+  sessionOrgPubkey = orgPubkey;
 }
 
 /** DKG wallet unlock: purpose shares from storage, verified against the config. */
@@ -738,21 +853,36 @@ async function unlockDkgWallet(
   orgPubkey: string,
   state: CouncilState,
   stored: StoredShare | null,
+  onProgress?: (label: string) => void,
 ): Promise<void> {
   if (!stored?.purposeShares || stored.generation !== state.generation) {
     throw new Error(
       "No DKG purpose shares for this generation. Assemble them from the ceremony events (re-run creation) or get re-shared by the council.",
     );
   }
+  onProgress?.("Verifying your purpose shares against the council config");
   const purposeShares = new Map<number, import("./threshold-derive.ts").ScalarShare>();
   for (const [purposeRaw, vHex] of Object.entries(stored.purposeShares)) {
     const purpose = Number(purposeRaw);
     const published = state.purposes?.[purpose];
     if (!published) continue;
     const share = { index: stored.index, v: unhex(vHex) };
-    const verified = verifyScalarShare(share, {
-      c: published.commitments.map(unhex),
-    });
+    let verified: boolean;
+    try {
+      verified = verifyScalarShare(share, {
+        c: published.commitments.map(unhex),
+      });
+    } catch (e) {
+      // noble-curves throws bare "invalid scalar: out of range" when a zero
+      // scalar reaches a point multiply — i.e. the stored share is empty or
+      // stale. Say so instead of leaking the library error.
+      const cause = e instanceof Error ? e.message : String(e);
+      const wrapped = new Error(
+        `Purpose-${purpose} share check failed (${cause}) — the stored share looks stale or empty. Re-run the ceremony assembly (or get re-shared by the council) and unlock again.`,
+      );
+      (wrapped as { cause?: unknown }).cause = e;
+      throw wrapped;
+    }
     if (!verified) {
       throw new Error(`Purpose-${purpose} share fails verification against the current config`);
     }
@@ -768,12 +898,14 @@ async function unlockDkgWallet(
     identitySecret: null,
     stopListener: startMemberListener(signer),
   };
+  sessionOrgPubkey = orgPubkey;
 }
 
 /** Stops the member listener and clears any in-memory session material. */
 export function lockCouncilSession(): void {
   session?.stopListener?.();
   session = null;
+  sessionOrgPubkey = null;
   if (sessionReleaseLock) {
     const release = sessionReleaseLock;
     sessionReleaseLock = null;
@@ -792,10 +924,9 @@ export function councilSession(): CouncilSession | null {
  * Nostr record and the other members are untouched.
  */
 export function forgetCouncilShare(orgPubkey: string): void {
-  if (session) {
-    session.stopListener?.();
-    session = null;
-  }
+  // Tear the session down fully — including the multi-tab Web Lock, which
+  // would otherwise stay held for the life of this tab.
+  lockCouncilSession();
   try {
     localStorage.removeItem(`${STORAGE_PREFIX}:${orgPubkey}`);
   } catch {
@@ -904,7 +1035,7 @@ function startMemberListener(signer: NostrSigner): () => void {
   return startCouncilMemberListener({
     signer: {
       pubkey: signer.pubkey,
-      signEvent: signer.signEvent.bind(signer),
+      signEvent: deviceSignEvent(signer),
       nip44EncryptTo: signer.nip44EncryptTo.bind(signer),
       nip44DecryptFrom: signer.nip44DecryptFrom.bind(signer),
     },
@@ -934,7 +1065,10 @@ function startMemberListener(signer: NostrSigner): () => void {
  * can then coordinate payments (any council member can) while fund-moving
  * leaf operations stay per-op quorum gated.
  */
-export async function openCouncilSession(signer: NostrSigner): Promise<void> {
+export async function openCouncilSession(
+  signer: NostrSigner,
+  onProgress?: (label: string) => void,
+): Promise<void> {
   if (!session) throw new Error("Unlock the council wallet first");
   if (session.identitySecret) return;
   const orgPubkey = getActiveOrgPubkey();
@@ -945,6 +1079,7 @@ export async function openCouncilSession(signer: NostrSigner): Promise<void> {
   }
 
   const transport = councilTransportFor(signer, session.state);
+  onProgress?.("Opening the spending session — collecting identity shares from the council");
   const shares = await transport.collectIdentityShares(
     {
       op: "open_session",
@@ -1001,7 +1136,7 @@ export function councilTransportFor(signer: NostrSigner, state: CouncilState): N
   const binding: CouncilCoordinatorBinding = {
     signer: {
       pubkey: signer.pubkey,
-      signEvent: signer.signEvent.bind(signer),
+      signEvent: deviceSignEvent(signer),
       nip44DecryptFrom: signer.nip44DecryptFrom.bind(signer),
     },
     state,
@@ -1016,7 +1151,9 @@ export function councilTransportFor(signer: NostrSigner, state: CouncilState): N
  * through the M-of-N signer (this device's open session + quorum rounds);
  * legacy orgs keep the seed path.
  */
-export async function connectActiveOrgWallet(): Promise<import("@breeztech/breez-sdk-spark/web").BreezSdk> {
+export async function connectActiveOrgWallet(
+  onProgress?: (label: string) => void,
+): Promise<import("@breeztech/breez-sdk-spark/web").BreezSdk> {
   const orgPubkey = getActiveOrgPubkey();
   if (!orgPubkey) throw new Error("No active org");
   const { requireSigner } = await import("../auth.ts");
@@ -1032,11 +1169,11 @@ export async function connectActiveOrgWallet(): Promise<import("@breeztech/breez
   // share verifies locally, the session round opens on demand, and settlement
   // then runs without further interaction.
   if (!session && councilShareHeld()) {
-    await unlockCouncilTreasury(signer);
+    await unlockCouncilTreasury(signer, onProgress);
   }
   const current = session;
   if (!current) throw new Error("Unlock the council wallet first");
-  if (!current.identitySecret) await openCouncilSession(signer);
+  if (!current.identitySecret) await openCouncilSession(signer, onProgress);
   const state = current.state;
   const transport = councilTransportFor(signer, state);
   const { CommitteeSparkSigner } = await import("./signer.ts");
@@ -1256,7 +1393,7 @@ export async function rotateCouncilForConfigChange(
 function signerAsDeviceSigner(signer: NostrSigner) {
   return {
     pubkey: signer.pubkey,
-    signEvent: signer.signEvent.bind(signer),
+    signEvent: deviceSignEvent(signer),
     nip44EncryptTo: signer.nip44EncryptTo.bind(signer),
     nip44DecryptFrom: signer.nip44DecryptFrom.bind(signer),
   };

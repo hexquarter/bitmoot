@@ -57,6 +57,19 @@ export interface DkgPlan {
   network: string;
 }
 
+/** Progress updates while a device works through the founding ceremony — the UI renders them as a wizard. */
+export type DkgProgress =
+  | { step: "prepare"; members: number }
+  | { step: "generate"; purposes: number; members: number }
+  | { step: "encrypt"; purpose: number; purposes: number; recipient: number; members: number }
+  | { step: "sign" }
+  | { step: "publish" }
+  | { step: "collect"; received: number; total: number }
+  | { step: "assemble"; purpose: number; purposes: number }
+  | { step: "finalize" };
+
+export type DkgProgressCallback = (progress: DkgProgress) => void;
+
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -102,12 +115,14 @@ export async function runDkgContributor(
   npubs: string[],
   threshold: number,
   relayUrls?: string[],
+  onProgress?: DkgProgressCallback,
 ): Promise<void> {
   const parsed = JSON.parse(requestEvent.content) as { op: string; detail: string };
   if (parsed.op !== "dkg_create") return;
   const plan = JSON.parse(parsed.detail) as DkgPlan;
   if (!plan.npubs.includes(device.signer.pubkey)) return;
 
+  onProgress?.({ step: "generate", purposes: DKG_PURPOSES.length, members: plan.npubs.length });
   const indices = plan.npubs.map((_, i) => i + 1);
   const contribution = createDkgContribution(
     indices[plan.npubs.indexOf(device.signer.pubkey)],
@@ -116,9 +131,17 @@ export async function runDkgContributor(
   );
   const purposes: Record<number, { commitments: string[]; deliveries: Record<string, string> }> = {};
   for (const purpose of DKG_PURPOSES) {
+    const purposeIdx = DKG_PURPOSES.indexOf(purpose);
     const pkg = contribution.purposes[purpose];
     const deliveries: Record<string, string> = {};
     for (const [recipientIndex, piece] of pkg.deliveries) {
+      onProgress?.({
+        step: "encrypt",
+        purpose: purposeIdx,
+        purposes: DKG_PURPOSES.length,
+        recipient: recipientIndex,
+        members: plan.npubs.length,
+      });
       const recipient = plan.npubs[recipientIndex - 1];
       deliveries[recipient] = await device.signer.nip44EncryptTo(
         recipient,
@@ -128,21 +151,21 @@ export async function runDkgContributor(
     purposes[purpose] = { commitments: pkg.commitments.c.map(bytesToHex), deliveries };
   }
 
-  await publishTo(
-    relayUrls ?? relays(),
-    await device.signer.signEvent({
-      kind: Kind.CouncilDkgContribution,
-      tags: [["e", requestEvent.id], ["d", plan.ceremonyId]],
-      content: JSON.stringify({ v: 1, ceremonyId: plan.ceremonyId, purposes }),
-    }),
-  );
+  onProgress?.({ step: "sign" });
+  const event = await device.signer.signEvent({
+    kind: Kind.CouncilDkgContribution,
+    tags: [["e", requestEvent.id], ["d", plan.ceremonyId]],
+    content: JSON.stringify({ v: 1, ceremonyId: plan.ceremonyId, purposes }),
+  });
+  onProgress?.({ step: "publish" });
+  await publishTo(relayUrls ?? relays(), event);
 }
 
 /** Fetches the ceremony's contribution events (one per member, deduplicated). */
 async function fetchDkgContributions(
   ceremonyId: string,
   npubs: string[],
-  options?: { timeoutMs?: number; relayUrls?: string[] },
+  options?: { timeoutMs?: number; relayUrls?: string[]; onProgress?: DkgProgressCallback },
 ): Promise<Map<string, { event: Event; purposes: Record<number, { commitments: string[]; deliveries: Record<string, string> }> }>> {
   const deadline = Date.now() + (options?.timeoutMs ?? 30_000);
   const byNpub = new Map<string, { event: Event; purposes: Record<number, { commitments: string[]; deliveries: Record<string, string> }> }>();
@@ -166,6 +189,7 @@ async function fetchDkgContributions(
         /* not a valid contribution */
       }
     }
+    options?.onProgress?.({ step: "collect", received: byNpub.size, total: npubs.length });
     if (byNpub.size < npubs.length) await new Promise((r) => setTimeout(r, 500));
   }
   return byNpub;
@@ -179,7 +203,7 @@ async function fetchDkgContributions(
 export async function assembleDkgMemberFromRelay(
   device: DkgNostrDevice,
   plan: DkgPlan,
-  options?: { timeoutMs?: number; relayUrls?: string[] },
+  options?: { timeoutMs?: number; relayUrls?: string[]; onProgress?: DkgProgressCallback },
 ): Promise<{ purposeShares: Map<number, ScalarShare>; purposes: CouncilState["purposes"] }> {
   const byNpub = await fetchDkgContributions(plan.ceremonyId, plan.npubs, options);
   if (byNpub.size < plan.npubs.length) {
@@ -189,6 +213,7 @@ export async function assembleDkgMemberFromRelay(
   const purposeShares = new Map<number, ScalarShare>();
   const purposes: NonNullable<CouncilState["purposes"]> = {};
   for (const purpose of DKG_PURPOSES) {
+    options?.onProgress?.({ step: "assemble", purpose: DKG_PURPOSES.indexOf(purpose), purposes: DKG_PURPOSES.length });
     const contributions: DkgContribution[] = [];
     for (const npub of plan.npubs) {
       const entry = byNpub.get(npub)!;
@@ -231,8 +256,9 @@ export async function finalizeDkgCreation(
   plan: DkgPlan,
   purposes: NonNullable<CouncilState["purposes"]>,
   orgPubkey: string,
-  options?: { relayUrls?: string[] },
+  options?: { relayUrls?: string[]; onProgress?: DkgProgressCallback },
 ): Promise<CouncilState> {
+  options?.onProgress?.({ step: "finalize" });
   const state: CouncilState = {
     version: 1,
     generation: 1,
