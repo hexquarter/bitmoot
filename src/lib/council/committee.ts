@@ -33,6 +33,9 @@ import {
   type DkgContribution,
 } from "./dkg.ts";
 import { scalarToBytes } from "./shamir.ts";
+import { lagrangeCoefficients, CURVE_N, scalarFromBytes } from "./shamir.ts";
+import { mod } from "@noble/curves/abstract/modular";
+import { secp256k1 } from "@noble/curves/secp256k1";
 
 /**
  * The council runtime for a threshold (M-of-N) wallet: members hold Shamir
@@ -50,6 +53,11 @@ export interface QuorumContext {
   op: string;
   /** Human-readable detail (proposal id, recipient, amount) for the policy. */
   detail?: string;
+  /**
+   * The participant share indices for no-keeper rounds (ECDSA/ECIES
+   * Lagrange weights). The transport fills this when it selects members.
+   */
+  participants?: number[];
 }
 
 /** A coordinator's request for M verified contributions. */
@@ -59,6 +67,14 @@ export interface QuorumRequest {
   need: number;
   /** Deadline in ms; the transport throws when it passes without quorum. */
   timeoutMs?: number;
+  // ── no-keeper round payloads ──
+  /** Threshold ECDSA: the 32-byte digest (sha256 of the challenge). */
+  digest?: Uint8Array;
+  /** Threshold ECIES: the ciphertext (65-byte ephemeral-key header first). */
+  ciphertext?: Uint8Array;
+  /** Purpose-child derivation: which purpose key and child index. */
+  purpose?: number;
+  childIndex?: number;
 }
 
 export interface CouncilTransport {
@@ -69,6 +85,25 @@ export interface CouncilTransport {
   collectShares(request: QuorumRequest): Promise<SeedShare[]>;
   /** Collects random scalar contributions for jointly generated keys. */
   collectRandomScalars(request: QuorumRequest, count: number): Promise<Uint8Array[]>;
+  /**
+   * Threshold ECDSA (no-keeper wallets): the round signs `digest` with the
+   * identity key's shares — partials combined, key never reconstructed.
+   * Returns the 64-byte compact signature.
+   */
+  runEcdsaRound?(request: QuorumRequest, digest: Uint8Array): Promise<Uint8Array>;
+  /**
+   * Threshold ECIES (no-keeper wallets): decrypts `ciphertext` (an incoming
+   * leaf key encrypted to the identity key) via additive ECDH point pieces.
+   * The combiner transiently holds ONE incoming leaf secret — never the
+   * identity key.
+   */
+  runEciesDecrypt?(request: QuorumRequest): Promise<Uint8Array>;
+  /**
+   * Collects M members' LOCALLY derived shares of a purpose key's child
+   * (the caller combines them — the child secret is transient on the
+   * coordinator, one leaf at a time, never the identity key).
+   */
+  collectPurposeChildShares?(request: QuorumRequest): Promise<ScalarShare[]>;
 }
 
 /**
@@ -232,6 +267,23 @@ export class CouncilMember {
     return this.purposeShares.get(purpose) ?? null;
   }
 
+  // ─── no-keeper round support (DKG wallets) ────────────────────────────
+
+  /** The member's policy verdict for a round context. */
+  policyCheck(context: QuorumContext): boolean {
+    return this.policy(context, this.state);
+  }
+
+  /** The member's share index (x coordinate). */
+  shareIndex(): number {
+    return this.share.index;
+  }
+
+  /** The published state this member's share verifies against. */
+  stateSnapshot(): CouncilState {
+    return this.state;
+  }
+
   /** A contribution for a round, or null when the policy refuses. */
   answerShare(request: QuorumRequest): SeedShare | null {
     if (request.need !== this.state.threshold || !this.policy(request.context, this.state)) {
@@ -315,6 +367,116 @@ export class InProcessCouncilTransport implements CouncilTransport {
     throw new Error(
       `Quorum refused: ${scalars.length}/${count} random contributions for "${request.context.op}"`,
     );
+  }
+
+  // ─── no-keeper rounds (DKG wallets) ─────────────────────────────────────
+
+  /**
+   * Threshold ECDSA: selects the first `threshold` policy-approving members,
+   * builds each one's protocol party (cached Paillier keys), and drives the
+   * partial-combining round in-process. The identity key never exists.
+   */
+  async runEcdsaRound(request: QuorumRequest, digest: Uint8Array): Promise<Uint8Array> {
+    this.recentContexts.push(request.context);
+    const approving: CouncilMember[] = [];
+    for (const member of this.members) {
+      if (approving.length >= request.need) break;
+      if (member.policyCheck(request.context)) approving.push(member);
+    }
+    if (approving.length < request.need) {
+      throw new Error(
+        `Quorum refused: ${approving.length}/${request.need} for "${request.context.op}"`,
+      );
+    }
+    const participantIndices = approving.map((m) => m.shareIndex());
+    const parties = approving
+      .map((member) =>
+        memberEcdsaParty(
+          member,
+          { ...request.context, participants: participantIndices },
+          participantIndices,
+        ),
+      )
+      .filter((p): p is ThresholdEcdsaParty => p !== null);
+    if (parties.length < request.need) {
+      throw new Error(
+        `Quorum refused: ${parties.length}/${request.need} ecdsa parties for "${request.context.op}"`,
+      );
+    }
+    const result = runThresholdEcdsa(parties, digest);
+    return result.signature;
+  }
+
+  /**
+   * Threshold ECIES: members contribute additive ECDH point pieces; the
+   * coordinator sums them into the shared point and decrypts. The plaintext
+   * (ONE incoming leaf key) is transient on the coordinator — the identity
+   * key is never assembled.
+   */
+  async runEciesDecrypt(request: QuorumRequest): Promise<Uint8Array> {
+    this.recentContexts.push(request.context);
+    const ciphertext = request.ciphertext;
+    if (!ciphertext || ciphertext.length < 65) {
+      throw new Error("ECIES ciphertext missing its ephemeral-key header");
+    }
+    const ephemeralPoint = ciphertext.slice(0, 65);
+    const approving: CouncilMember[] = [];
+    for (const member of this.members) {
+      if (approving.length >= request.need) break;
+      if (member.policyCheck(request.context)) approving.push(member);
+    }
+    if (approving.length < request.need) {
+      throw new Error(
+        `Quorum refused: ${approving.length}/${request.need} for "${request.context.op}"`,
+      );
+    }
+    const participantIndices = approving.map((m) => m.shareIndex());
+    const context = { ...request.context, participants: participantIndices };
+    // Sum the additive ECDH point pieces → the shared point.
+    let sum = secp256k1.ProjectivePoint.ZERO;
+    let pieces = 0;
+    for (const member of approving) {
+      const piece = memberEciesPiece(member, context, participantIndices, ephemeralPoint);
+      if (!piece) continue;
+      sum = sum.add(secp256k1.ProjectivePoint.fromHex(
+        Array.from(piece).map((b) => b.toString(16).padStart(2, "0")).join(""),
+      ));
+      pieces++;
+    }
+    if (pieces < request.need) {
+      throw new Error(
+        `Quorum refused: ${pieces}/${request.need} ECIES pieces for "${request.context.op}"`,
+      );
+    }
+    const sharedPoint = sum.toRawBytes(true);
+    const { decryptFromSharedPoint } = await import("./spark-user-frost.ts");
+    return decryptFromSharedPoint(sharedPoint, ciphertext);
+  }
+
+  /**
+   * Collects M members' locally derived child shares of a purpose key. The
+   * caller Lagrange-combines them — the child secret is transient on the
+   * coordinator for one leaf, never the identity key.
+   */
+  async collectPurposeChildShares(request: QuorumRequest): Promise<ScalarShare[]> {
+    this.recentContexts.push(request.context);
+    const purpose = request.purpose;
+    const index = request.childIndex;
+    if (purpose === undefined || index === undefined) {
+      throw new Error("Purpose-child round needs purpose and child index");
+    }
+    const shares: ScalarShare[] = [];
+    for (const member of this.members) {
+      if (shares.length >= request.need) break;
+      const share = memberPurposeChildShare(member, request.context, purpose, index);
+      if (share) shares.push(share);
+    }
+    if (shares.length < request.need) {
+      throw new Error(
+        `Quorum refused: ${shares.length}/${request.need} child shares for "${request.context.op}"`,
+      );
+    }
+    return shares;
   }
 }
 
@@ -512,3 +674,116 @@ export {
   verifyShare,
 };
 export type { ReshareDelivery, ResharePackage, SeedShare };
+
+// ─── no-keeper operations (DKG wallets): identity ops are ROUNDS ──────────
+
+import {
+  paillierKeyGen,
+  type PaillierKeyPair,
+} from "./paillier.ts";
+import {
+  ThresholdEcdsaParty,
+  runThresholdEcdsa,
+} from "./threshold-ecdsa.ts";
+
+/** Context ops that never move money — the member policy auto-approves. */
+export const DERIVATION_ROUND_OPS = new Set([
+  "sign_ecdsa_auth",
+  "claim_decrypt",
+  "derive_leaf_key",
+  "sign_frost",
+  "open_session",
+]);
+
+/** Cached Paillier keys per member device (keygen is seconds — generate once). */
+const memberPaillierKeys = new Map<string, PaillierKeyPair>();
+
+function memberPaillierKey(npub: string): PaillierKeyPair {
+  let key = memberPaillierKeys.get(npub);
+  if (!key) {
+    key = paillierKeyGen();
+    memberPaillierKeys.set(npub, key);
+  }
+  return key;
+}
+
+function memberPurposeShareVerified(member: CouncilMember, purpose: number): ScalarShare | null {
+  const share = member.exportPurposeShare(purpose);
+  const published = member.stateSnapshot().purposes?.[purpose];
+  if (!share || !published) return null;
+  const ok = verifyScalarShare(share, {
+    c: published.commitments.map((h) => {
+      const bytes = new Uint8Array(h.length / 2);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16);
+      return bytes;
+    }),
+  });
+  return ok ? share : null;
+}
+
+/**
+ * Builds the member's threshold-ECDSA party (null when the policy refuses or
+ * the member holds no verified identity share for the current generation).
+ * The Paillier key is cached per device — keygen takes seconds and must not
+ * run per signature.
+ */
+export function memberEcdsaParty(
+  member: CouncilMember,
+  context: QuorumContext,
+  participantIndices: number[],
+): ThresholdEcdsaParty | null {
+  if (!member.policyCheck(context)) return null;
+  const share = memberPurposeShareVerified(member, 0);
+  if (!share) return null;
+  return new ThresholdEcdsaParty(
+    member.shareIndex(),
+    share,
+    participantIndices,
+    memberPaillierKey(member.npub),
+  );
+}
+
+/**
+ * The member's additive piece of the ECDH shared point for an incoming
+ * ECIES payload: pᵢ = λᵢ·dᵢ·K_eph, computed from the member's own identity
+ * share and public data only.
+ */
+export function memberEciesPiece(
+  member: CouncilMember,
+  context: QuorumContext,
+  participants: number[],
+  ephemeralPoint: Uint8Array,
+): Uint8Array | null {
+  if (!member.policyCheck(context)) return null;
+  const share = memberPurposeShareVerified(member, 0);
+  if (!share) return null;
+  const set = participants.length ? participants : [member.shareIndex()];
+  const lambdas = lagrangeCoefficients(0n, set.map((i) => BigInt(i)));
+  const pos = set.indexOf(member.shareIndex());
+  const lambda = pos >= 0 ? lambdas[pos] : 1n;
+  const piece = secp256k1.ProjectivePoint.fromHex(
+    Array.from(ephemeralPoint).map((b) => b.toString(16).padStart(2, "0")).join(""),
+  )
+    .multiply(mod(lambda * scalarFromBytes(share.v), CURVE_N))
+    .toRawBytes(true);
+  return piece;
+}
+
+/**
+ * The member's LOCALLY derived share of a purpose key's non-hardened child —
+ * no round, no coordinator; the child's sharing is the parent's shifted by
+ * the public tweak, so the member's piece is one HMAC + one scalar add.
+ */
+export function memberPurposeChildShare(
+  member: CouncilMember,
+  context: QuorumContext,
+  purpose: number,
+  index: number,
+): ScalarShare | null {
+  if (!member.policyCheck(context)) return null;
+  try {
+    return member.derivePurposeChild(purpose, index).share;
+  } catch {
+    return null;
+  }
+}

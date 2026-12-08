@@ -12,7 +12,7 @@ import {
 } from "./keys.ts";
 import { shamirCombine } from "./shamir.ts";
 import type { CouncilState, CouncilTransport, QuorumContext } from "./committee.ts";
-import { sharedChildPubkey, type SharedKey } from "./threshold-derive.ts";
+import { combineScalarShares, sharedChildPubkey, type SharedKey } from "./threshold-derive.ts";
 import {
   encodeClaimLeafKeyTweaks,
   encodeSecretShare,
@@ -178,8 +178,18 @@ function unhexBytes(hexStr: string): Uint8Array {
 export interface CommitteeSignerOptions {
   config: CouncilNetworkConfig;
   transport: CouncilTransport;
-  /** The identity key holder (keeper). Required for connect/signing. */
-  identitySecret: Uint8Array;
+  /**
+   * The identity key holder (v1 keeper wallets). OPTIONAL on v2 (DKG)
+   * wallets — there the identity key is Shamir-shared and every identity
+   * operation is a committee round: ECDSA auth via threshold ECDSA, Schnorr
+   * via committee-FROST, claims via partial ECDH point pieces.
+   */
+  identitySecret?: Uint8Array;
+  /**
+   * The identity PUBLIC key for no-keeper (DKG) wallets — purpose 0's
+   * published key. Required when identitySecret is absent.
+   */
+  identityPubkey?: Uint8Array;
   /** M of N — the threshold each round enforces. */
   threshold: number;
   /**
@@ -202,7 +212,8 @@ export interface CommitteeSignerOptions {
 export class CommitteeSparkSigner {
   private readonly config: CouncilNetworkConfig;
   private readonly transport: CouncilTransport;
-  private readonly identitySecret: Uint8Array;
+  private readonly identitySecret?: Uint8Array;
+  private readonly identityPubkey?: Uint8Array;
   private readonly threshold: number;
   private readonly identityRound?: (message: Uint8Array, context: QuorumContext) => Promise<Uint8Array>;
   private readonly identityContext?: () => QuorumContext;
@@ -218,6 +229,7 @@ export class CommitteeSparkSigner {
     this.config = options.config;
     this.transport = options.transport;
     this.identitySecret = options.identitySecret;
+    this.identityPubkey = options.identityPubkey;
     this.threshold = options.threshold;
     this.identityRound = options.identityRound;
     this.identityContext = options.identityContext;
@@ -227,10 +239,18 @@ export class CommitteeSparkSigner {
         pubkey: unhexBytes(published.pubkey),
         chainCode: unhexBytes(published.chainCode),
       });
+      const identity = options.purposes[0];
       const signing = options.purposes[1];
       const staticDeposit = options.purposes[3];
+      if (identity) {
+        this.purposeKeys.set(0, asSharedKey(identity));
+        if (!this.identityPubkey) this.identityPubkey = unhexBytes(identity.pubkey);
+      }
       if (signing) this.purposeKeys.set(1, asSharedKey(signing));
       if (staticDeposit) this.purposeKeys.set(3, asSharedKey(staticDeposit));
+    }
+    if (!this.identitySecret && !this.identityPubkey) {
+      throw new Error("CommitteeSparkSigner needs identitySecret (v1) or identityPubkey (v2/DKG)");
     }
   }
 
@@ -263,9 +283,27 @@ export class CommitteeSparkSigner {
 
   private async leafSecret(leafId: string, detail?: string): Promise<Uint8Array> {
     if (this.purposeKeys.has(1)) {
-      throw new Error(
-        "Leaf secrets are not reconstructed on v2 wallets — the committee-FROST signing path requires operator-stack byte-compat validation",
-      );
+      // v2 (DKG): the child's sharing is the parent's shifted by the public
+      // tweak, so every member derives their child share LOCALLY (no round);
+      // the coordinator Lagrange-combines them. One leaf secret, transient,
+      // never the identity key.
+      if (!this.transport.collectPurposeChildShares) {
+        throw new Error("Transport does not support purpose-child share collection");
+      }
+      const index = signingChildIndex(leafId);
+      const shares = await this.transport.collectPurposeChildShares({
+        context: this.quorumContext("derive_leaf_key", detail ?? leafId),
+        need: this.threshold,
+        purpose: 1,
+        childIndex: index,
+      });
+      const parent = this.purposeKeys.get(1)!;
+      const secret = combineScalarShares(shares);
+      const child = sharedChildPubkey(parent, index);
+      if (bytesToHex(pubkeyOf(secret)) !== bytesToHex(child.pubkey)) {
+        throw new Error("Assembled leaf secret fails verification against the published child key");
+      }
+      return secret;
     }
     return this.quorumDerive(
       1,
@@ -276,9 +314,22 @@ export class CommitteeSparkSigner {
 
   private async staticDepositSecret(index: number, detail?: string): Promise<Uint8Array> {
     if (this.purposeKeys.has(3)) {
-      throw new Error(
-        "Static-deposit secrets are not reconstructed on v2 wallets — the committee-FROST signing path requires operator-stack byte-compat validation",
-      );
+      if (!this.transport.collectPurposeChildShares) {
+        throw new Error("Transport does not support purpose-child share collection");
+      }
+      const shares = await this.transport.collectPurposeChildShares({
+        context: this.quorumContext("derive_static_deposit_key", detail ?? String(index)),
+        need: this.threshold,
+        purpose: 3,
+        childIndex: index,
+      });
+      const parent = this.purposeKeys.get(3)!;
+      const secret = combineScalarShares(shares);
+      const child = sharedChildPubkey(parent, index);
+      if (bytesToHex(pubkeyOf(secret)) !== bytesToHex(child.pubkey)) {
+        throw new Error("Assembled static-deposit secret fails verification against the published child key");
+      }
+      return secret;
     }
     return this.quorumDerive(
       3,
@@ -298,31 +349,49 @@ export class CommitteeSparkSigner {
     return `${bytesToHex(bytes(hiding))}:${bytesToHex(bytes(binding))}`;
   }
 
-  // ─── identity (keeper) ──────────────────────────────────────────────────
+  // ─── identity (keeper — or, on v2 wallets, the committee) ────────────────
 
   getIdentityPublicKey(): Promise<{ bytes: number[] }> {
-    return Promise.resolve({ bytes: numArray(pubkeyOf(this.identitySecret)) });
+    return Promise.resolve({
+      bytes: numArray(
+        this.identitySecret ? pubkeyOf(this.identitySecret) : this.identityPubkey!,
+      ),
+    });
   }
 
   /**
-   * ECDSA over sha256(message) with the identity key. The external signer
-   * bridge carries 64-byte compact signatures; the SDK serializes DER itself
-   * wherever the protocol needs it (e.g. the transfer package).
+   * ECDSA over sha256(message) with the identity key. On v2 (DKG) wallets
+   * this is a THRESHOLD round: members exchange Paillier-masked partials and
+   * the signature is combined — the identity key never exists on any device.
+   * The external signer bridge carries 64-byte compact signatures; the SDK
+   * serializes DER itself wherever the protocol needs it.
    */
-  private identityEcdsa(message: Uint8Array): Uint8Array {
+  private async identityEcdsa(message: Uint8Array): Promise<Uint8Array> {
     const digest = sha256(message);
-    const signature = secp256k1.sign(digest, this.identitySecret, {
-      prehash: false,
-    });
-    return signature.toCompactRawBytes();
+    if (this.identitySecret) {
+      const signature = secp256k1.sign(digest, this.identitySecret, {
+        prehash: false,
+      });
+      return signature.toCompactRawBytes();
+    }
+    if (!this.transport.runEcdsaRound) {
+      throw new Error("Transport does not support threshold ECDSA rounds");
+    }
+    return this.transport.runEcdsaRound(
+      {
+        context: this.quorumContext("sign_ecdsa_auth"),
+        need: this.threshold,
+      },
+      digest,
+    );
   }
 
   signAuthenticationChallenge(challenge: Uint8Array): Promise<{ bytes: number[] }> {
-    return Promise.resolve({ bytes: numArray(this.identityEcdsa(challenge)) });
+    return this.identityEcdsa(challenge).then((signature) => ({ bytes: numArray(signature) }));
   }
 
   signMessage(message: Uint8Array): Promise<{ bytes: number[] }> {
-    return Promise.resolve({ bytes: numArray(this.identityEcdsa(message)) });
+    return this.identityEcdsa(message).then((signature) => ({ bytes: numArray(signature) }));
   }
 
   // ─── key queries ────────────────────────────────────────────────────────
@@ -488,7 +557,7 @@ export class CommitteeSparkSigner {
         hidingCommitment: numArray(commitment.hiding),
         bindingCommitment: numArray(commitment.binding),
       },
-      userSignature: { bytes: numArray(this.identityEcdsa(userStatement)) },
+      userSignature: { bytes: numArray(await this.identityEcdsa(userStatement)) },
     };
   }
 
@@ -598,14 +667,23 @@ export class CommitteeSparkSigner {
     const secret = await this.staticDepositSecret(request.index, "static_deposit_claim");
     return {
       depositSecretKey: { bytes: numArray(secret) },
-      userSignature: { bytes: numArray(this.identityEcdsa(bytes(request.userStatement))) },
+      userSignature: { bytes: numArray(await this.identityEcdsa(bytes(request.userStatement))) },
     };
   }
 
   // ─── invoices and tokens (identity-key Schnorr) ─────────────────────────
 
   async signSparkInvoice(request: ExternalSignSparkInvoiceRequest): Promise<{ bytes: number[] }> {
-    return { bytes: numArray(schnorr.sign(bytes(request.invoiceHash), this.identitySecret)) };
+    if (this.identitySecret) {
+      return { bytes: numArray(schnorr.sign(bytes(request.invoiceHash), this.identitySecret)) };
+    }
+    // v2 (DKG): the identity Schnorr signature comes from the committee
+    // FROST round — threshold nonces, partial pieces, combined signature.
+    if (this.identityRound && this.identityContext) {
+      const signature = await this.identityRound(bytes(request.invoiceHash), this.identityContext());
+      return { bytes: numArray(signature) };
+    }
+    throw new Error("No identity secret and no committee FROST round for invoice signing");
   }
 
   async prepareTokenTransaction(
@@ -619,6 +697,9 @@ export class CommitteeSparkSigner {
         this.identityContext(),
       );
       return { bytes: numArray(signature) };
+    }
+    if (!this.identitySecret) {
+      throw new Error("No identity secret and no committee FROST round for token transactions");
     }
     return { bytes: numArray(schnorr.sign(bytes(request.digest), this.identitySecret)) };
   }
@@ -682,7 +763,7 @@ export class CommitteeSparkSigner {
           secretShareTweak: { secretShare: share.share, proofs: share.proofs },
           pubkeySharesTweak,
           secretCipher,
-          signature: this.identityEcdsa(leafPayload),
+          signature: await this.identityEcdsa(leafPayload),
         };
         const list = perOperator.get(bytesToHex(bytes(recipient.identifier.bytes))) ?? [];
         list.push(entry);
@@ -713,7 +794,7 @@ export class CommitteeSparkSigner {
       .addBytes(transferIdBytes(request.transferId))
       .addMapStringToBytes(keyTweakPackage)
       .signableMessage();
-    const transferUserSignature = { bytes: numArray(this.identityEcdsa(signingPayload)) };
+    const transferUserSignature = { bytes: numArray(await this.identityEcdsa(signingPayload)) };
 
     return {
       operatorPackages,
@@ -731,10 +812,20 @@ export class CommitteeSparkSigner {
 
     for (const leaf of request.leaves) {
       // The incoming leaf key, ECIES-encrypted to our identity key by the sender.
-      const incomingSecret = await decryptEcies(
-        new Uint8Array(leaf.leafKeyCiphertext),
-        this.identitySecret,
-      );
+      // v2 (DKG): the incoming leaf's ECIES payload is decrypted by the
+      // committee — additive ECDH point pieces combine into the shared
+      // point; the identity key is never reconstructed. The plaintext (the
+      // incoming leaf's secret) is transient on this device and immediately
+      // re-keyed into the claim's tweak packages.
+      const incomingSecret = this.identitySecret
+        ? await decryptEcies(new Uint8Array(leaf.leafKeyCiphertext), this.identitySecret)
+        : await this.transport.runEciesDecrypt!(
+            {
+              context: this.quorumContext("claim_decrypt", request.transferId),
+              need: this.threshold,
+              ciphertext: new Uint8Array(leaf.leafKeyCiphertext),
+            },
+          );
       // The claimed leaf re-keys to the wallet's derived key for its id (quorum).
       const newSecret = await this.leafSecret(leaf.nodeId.id, request.transferId);
 
