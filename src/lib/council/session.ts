@@ -996,6 +996,11 @@ const DERIVATION_OPS = new Set([
   "derive_leaf_key",
   "derive_static_deposit_key",
   "sign_frost",
+  // No-keeper identity rounds: the auth handshake and incoming-leaf
+  // decryption are committee rounds (nothing money-moving signs here —
+  // outbound payments carry the payment context and the vote check).
+  "sign_ecdsa_auth",
+  "claim_decrypt",
 ]);
 
 function memberPolicy(context: QuorumContext, state: CouncilState): boolean {
@@ -1071,6 +1076,11 @@ export async function openCouncilSession(
 ): Promise<void> {
   if (!session) throw new Error("Unlock the council wallet first");
   if (session.identitySecret) return;
+  // v2 (DKG): there IS no identity secret — every identity operation is a
+  // committee round (threshold ECDSA for the handshake, FROST for Schnorr),
+  // so the session opens with nothing to reconstruct. The wallet's crown
+  // jewels exist only as M-of-N shares, live and on demand.
+  if (session.state.purposes && !session.state.commitments) return;
   const orgPubkey = getActiveOrgPubkey();
   if (!orgPubkey) throw new Error("No active org");
   const state = await fetchCouncilState(signer.pubkey, orgPubkey);
@@ -1140,6 +1150,13 @@ export function councilTransportFor(signer: NostrSigner, state: CouncilState): N
       nip44DecryptFrom: signer.nip44DecryptFrom.bind(signer),
     },
     state,
+    // The device participates in threshold-ECDSA rounds with its own
+    // purpose-0 share (no-keeper wallets).
+    identityShare: (() => {
+      const share = session?.purposeShares?.get(0);
+      const index = state.members.find((m) => m.npub === signer.pubkey)?.index;
+      return share && index ? { index, v: share.v } : null;
+    })(),
   };
   return new NostrCouncilTransport(binding, { relayUrls: relays() });
 }

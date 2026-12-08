@@ -10,6 +10,17 @@ import {
   type QuorumContext,
 } from "./committee.ts";
 import {
+  eventToRoundMessage,
+  parseEcdsaRoundRequest,
+  participateInEcdsaRound,
+  roundMessageToEvent,
+  runEcdsaRoundSelfCoordinated,
+  type EcdsaRoundMessage,
+  type EcdsaRoundRequestDetail,
+} from "./ecdsa-round-nostr.ts";
+import { ThresholdEcdsaParty } from "./threshold-ecdsa.ts";
+import { paillierKeyGen, type PaillierKeyPair } from "./paillier.ts";
+import {
   scalarFromBytes,
   scalarToBytes,
   verifyShare,
@@ -81,6 +92,11 @@ export interface CouncilCoordinatorBinding {
     nip44DecryptFrom(pubkey: string, payload: string): Promise<string>;
   };
   state: CouncilState;
+  /**
+   * This device's identity share (v2/DKG wallets) — participation in
+   * threshold-ECDSA rounds opened through this transport.
+   */
+  identityShare?: { index: number; v: Uint8Array } | null;
 }
 
 interface RequestContent {
@@ -177,15 +193,108 @@ export class NostrCouncilTransport implements CouncilTransport {
   private readonly pool: SimplePool;
   private readonly timeoutMs: number;
   private readonly relayUrls: string[];
+  /** Optional hosted combiner (dumb coordinator service). */
+  private readonly coordinatorUrl?: string;
 
   constructor(
     binding: CouncilCoordinatorBinding,
-    options?: { pool?: SimplePool; timeoutMs?: number; relayUrls?: string[] },
+    options?: {
+      pool?: SimplePool;
+      timeoutMs?: number;
+      relayUrls?: string[];
+      /** The hosted coordinator: opens rounds + combines partials. */
+      coordinatorUrl?: string;
+    },
   ) {
     this.binding = binding;
     this.pool = options?.pool ?? new SimplePool();
     this.timeoutMs = options?.timeoutMs ?? 30_000;
     this.relayUrls = options?.relayUrls ?? relays();
+    this.coordinatorUrl = options?.coordinatorUrl ?? coordinatorUrlFromEnv();
+  }
+
+  /**
+   * Threshold ECDSA (no-keeper wallets): the challenge digest is signed by
+   * the committee. Self-coordinated by default; with a coordinator URL the
+   * hosted combiner opens the round and combines — this device still
+   * participates as a member through its own listener.
+   */
+  async runEcdsaRound(request: QuorumRequest, digest: Uint8Array): Promise<Uint8Array> {
+    const identityPubkey = hexToBytesLocal(this.binding.state.identityPubkey ?? "");
+    if (!identityPubkey) throw new Error("No identity pubkey in the council config");
+    const councilPubkeys = this.binding.state.members.map((m) => m.npub);
+    // Round-level retry: rounds can stall (a slow member, a missed frame) —
+    // a FRESH round usually converges. Three attempts, then give up.
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (this.coordinatorUrl) {
+          const { roundId, wireRoundId } = await openCoordinatorRound(this.coordinatorUrl, {
+            digestHex: Buffer.from(digest).toString("hex"),
+            identityPubkeyHex: Buffer.from(identityPubkey).toString("hex"),
+            councilPubkeys,
+            need: request.need,
+            op: request.context.op,
+            timeoutMs: request.timeoutMs ?? this.timeoutMs,
+          });
+          return await this.driveOwnPartyAndAwaitCoordinator({
+            roundId,
+            wireRoundId,
+            identityPubkey,
+            councilPubkeys,
+            need: request.need,
+            op: request.context.op,
+            digest,
+            timeoutMs: request.timeoutMs ?? this.timeoutMs,
+          });
+        }
+        return await runEcdsaRoundSelfCoordinated({
+          signer: {
+            pubkey: this.binding.signer.pubkey,
+            signEvent: this.binding.signer.signEvent.bind(this.binding.signer),
+          },
+          identityShare: this.bindingIdentityShare(),
+          identityPubkey,
+          councilPubkeys,
+          need: request.need,
+          digest,
+          contextOp: request.context.op,
+          contextDetail: request.context.detail,
+          relayUrls: this.relayUrls,
+          timeoutMs: request.timeoutMs ?? this.timeoutMs,
+        });
+      } catch (error) {
+        lastError = error as Error;
+      }
+    }
+    throw lastError ?? new Error("threshold ECDSA rounds failed");
+  }
+
+  /** The coordinator-bound device's own identity share (participation). */
+  private bindingIdentityShare(): { index: number; v: Uint8Array } | null {
+    return this.binding.identityShare ?? null;
+  }
+
+  /**
+   * COORDINATOR PATH: the hosted combiner opens the round and combines; THIS
+   * device still participates as a member — and drives its party through a
+   * QUERY loop (reliable) instead of relying on live event dispatch.
+   */
+  private async driveOwnPartyAndAwaitCoordinator(params: {
+    roundId: string;
+    wireRoundId: string;
+    identityPubkey: Uint8Array;
+    councilPubkeys: string[];
+    need: number;
+    op: string;
+    digest: Uint8Array;
+    timeoutMs: number;
+  }): Promise<Uint8Array> {
+    // The device's participation runs through its own listener (the round
+    // request is p-tagged to every council member); the hosted coordinator
+    // combines what all members broadcast. Wait on the API round id: it is
+    // stable across the coordinator's subset rotations.
+    return waitForCoordinatorSignature(this.coordinatorUrl!, params.roundId, this.relayUrls, params.timeoutMs + 10_000);
   }
 
   async collectShares(request: QuorumRequest): Promise<SeedShare[]> {
@@ -538,12 +647,25 @@ export function startCouncilMemberListener(
   const currentShare = (): SeedShare | null =>
     typeof member.share === "function" ? member.share() : member.share;
 
+
+  const ecdsaParties = new Map<string, ThresholdEcdsaParty>();
+  /** Cached Paillier keys per device — warmed at listener start (keygen
+   *  blocks the event loop for ~450ms, which must not happen mid-round). */
+  const paillierKeys = new Map<string, Promise<PaillierKeyPair>>();
+
+
   const unsub = pool.subscribeMany(
     relayUrls,
-    [{ kinds: [Kind.CouncilRequest], "#p": [member.signer.pubkey], since: 0 }] as never,
+    [
+      // NOTE: no `since: 0` — nostr-rs-relay refuses to parse a zero-valued
+      // since and drops the WHOLE subscription ("could not parse command").
+      // The listener dedups by event id, so history replays are harmless.
+      { kinds: [Kind.CouncilRequest], "#p": [member.signer.pubkey] },
+      { kinds: [Kind.CouncilResponse], since: Math.floor(Date.now() / 1000) },
+    ] as never,
     {
       onevent: (event: Event) => {
-        handleRequest(event).catch((error) => {
+        handleEvent(event).catch((error) => {
           if (process.env.COUNCIL_DEBUG) {
             console.log(`[listener ${member.signer.pubkey.slice(0, 8)}] handler error:`, String(error).slice(0, 160));
           }
@@ -666,14 +788,150 @@ export function startCouncilMemberListener(
     return known.index;
   }
 
-  async function handleRequest(event: Event): Promise<void> {
+
+  function myIdentityPiece(): { index: number; v: Uint8Array } | null {
+    const identity = member.identity;
+    const state = currentState();
+    if (!identity) return null;
+    const index = state.members.find((m) => m.npub === member.signer.pubkey)?.index;
+    if (!index) return null;
+    return { index, v: identity.shareRaw };
+  }
+
+  function warmPaillierKey(): Promise<PaillierKeyPair> | null {
+    const identity = member.identity;
+    if (!identity) return null;
+    const existing = paillierKeys.get("device");
+    if (existing) return existing;
+    // paillierKeyGen is synchronous CPU — start it on a future tick so the
+    // listener's subscription is live first.
+    const promise = new Promise<PaillierKeyPair>((resolve) => {
+      setTimeout(() => resolve(paillierKeyGen()), 0);
+    });
+    paillierKeys.set("device", promise);
+    return promise;
+  }
+  void warmPaillierKey();
+
+  async function publishRoundMessages(messages: EcdsaRoundMessage[], roundId: string): Promise<void> {
+    for (const message of messages) {
+      // Retry: the shared pool's publish timeout can lapse while the event
+      // loop is busy (keygen, other rounds) — a transient retry fixes it.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await publishTo(
+            relayUrls,
+            await roundMessageToEvent(member.signer, message),
+          );
+          break;
+        } catch (error) {
+          if (process.env.ECDSA_DEBUG) {
+            console.log(`[listener ${member.signer.pubkey.slice(0, 6)}] publish failed (${message.kind}): ${(error as Error).message.slice(0, 80)}`);
+          }
+          if (attempt === 2) throw error;
+          await sleep(400);
+        }
+      }
+    }
+    void roundId;
+  }
+
+  async function handleEcdsaRoundMessage(event: Event): Promise<void> {
     if (answered.has(event.id)) return;
     answered.add(event.id);
+    const message = eventToRoundMessage(event);
+    if (!message) {
+      if (process.env.ECDSA_DEBUG) {
+        console.log(`[listener ${member.signer.pubkey.slice(0, 6)}] 30084 parse FAILED: ${event.content.slice(0, 120)}`);
+      }
+      return;
+    }
+    const roundId = message.roundId;
+    let party = ecdsaParties.get(roundId);
+    if (process.env.ECDSA_DEBUG) {
+      console.log(`[listener ${member.signer.pubkey.slice(0, 6)}] ${message.kind} from=${message.from} to=${"to" in message ? message.to : "-"} party=${party ? party.index : "none"}`);
+    }
+    if (!party) return;
+    const responses = party.handle(message);
+    if (responses.length) await publishRoundMessages(responses, roundId);
+  }
+
+  async function handleEcdsaRoundRequest(event: Event, content: RequestContent): Promise<void> {
+    if (!content.detail) return;
+    const detail = JSON.parse(content.detail) as EcdsaRoundRequestDetail;
+    if (ecdsaParties.has(detail.roundId)) return;
+    const me = myIdentityPiece();
+    if (process.env.ECDSA_DEBUG) {
+      console.log(`[listener ${member.signer.pubkey.slice(0, 6)}] round req ${detail.roundId} me=${me ? me.index : "none"} participants=[${detail.participants}]`);
+    }
+    if (!me || !detail.participants.includes(me.index)) return;
+    const state = currentState();
+    // The request's op IS the policy op ("sign_ecdsa_auth" today) — the
+    // member's own policy decides under its local governance state.
+    const approved = await member.policy(
+      { op: content.op, detail: content.detail },
+      state,
+    );
+    if (!approved) return;
+    const party = await participateInEcdsaRound({
+      signer: member.signer,
+      identityShare: me,
+      detail,
+      keyPair: await paillierKeys.get("device"),
+      publish: (messages) => publishRoundMessages(messages, detail.roundId),
+    });
+    if (!party) return;
+    ecdsaParties.set(detail.roundId, party);
+    // LATE-JOIN REPLAY: members who joined after the round opened missed the
+    // earlier announces/MtA traffic — feed the round's relay history through
+    // the party (its per-sender maps are idempotent, so replays are safe).
+    const history = await query(
+      { kinds: [Kind.CouncilResponse], "#d": [detail.roundId] },
+      3_000,
+      relayUrls,
+    );
+    const kindRank = (e: Event): number => (eventToRoundMessage(e)?.kind === "announce" ? 0 : 1);
+    for (const event of history.sort((a, b) => a.created_at - b.created_at || kindRank(a) - kindRank(b))) {
+      const message = eventToRoundMessage(event);
+      if (!message || message.from === me.index) continue;
+      const responses = party.handle(message);
+      if (responses.length) await publishRoundMessages(responses, detail.roundId);
+    }
+  }
+
+  async function handleEvent(event: Event): Promise<void> {
+    if (process.env.ECDSA_DEBUG) {
+      const probe = (() => { try { return JSON.parse(event.content as string).op ?? ""; } catch { return "?"; } })();
+      console.log(`[listener ${member.signer.pubkey.slice(0, 6)}] event kind=${event.kind} op=${probe}`);
+    }
+    if (event.kind === Kind.CouncilResponse) {
+      await handleEcdsaRoundMessage(event);
+      return;
+    }
     let content: RequestContent;
     try {
       content = JSON.parse(event.content) as RequestContent;
     } catch {
       return;
+    }
+    // Any request whose detail parses as an ECDSA round detail is a round —
+    // the op inside is the POLICY op and the member policy decides.
+    if (parseEcdsaRoundRequest(event)) {
+      await handleEcdsaRoundRequest(event, content);
+      return;
+    }
+    await handleRequest(event, content);
+  }
+
+  async function handleRequest(event: Event, content?: RequestContent): Promise<void> {
+    if (answered.has(event.id)) return;
+    answered.add(event.id);
+    if (!content) {
+    try {
+      content = JSON.parse(event.content) as RequestContent;
+    } catch {
+      return;
+    }
     }
     if (process.env.COUNCIL_DEBUG) {
       console.log(
@@ -774,6 +1032,73 @@ export function startCouncilMemberListener(
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/** The hosted coordinator URL (deployment config; empty = self-coordinated). */
+function coordinatorUrlFromEnv(): string | undefined {
+  const fromGlobal = (globalThis as { __BITMOOT_COORDINATOR_URL__?: string }).__BITMOOT_COORDINATOR_URL__;
+  let fromEnv: string | undefined;
+  try {
+    fromEnv = (import.meta as { env?: { VITE_COORDINATOR_URL?: string } }).env?.VITE_COORDINATOR_URL;
+    if (!fromEnv && typeof process !== "undefined") fromEnv = process.env?.BITMOOT_COORDINATOR_URL;
+  } catch {
+    /* non-vite runtime */
+  }
+  return fromGlobal?.trim() || fromEnv?.trim() || undefined;
+}
+
+/** Opens a round on the hosted coordinator. */
+async function openCoordinatorRound(
+  baseUrl: string,
+  body: { digestHex: string; identityPubkeyHex: string; councilPubkeys: string[]; need: number; op?: string; timeoutMs?: number },
+): Promise<{ roundId: string; wireRoundId: string }> {
+  const response = await fetch(`${baseUrl}/v1/rounds`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`Coordinator rejected the round: ${await response.text()}`);
+  const { roundId, wireRoundId } = (await response.json()) as { roundId: string; wireRoundId: string };
+  return { roundId, wireRoundId };
+}
+
+/** Waits for the coordinator's combined signature (HTTP poll + Nostr events). */
+async function waitForCoordinatorSignature(
+  baseUrl: string,
+  roundId: string,
+  relayUrls: string[],
+  timeoutMs = 120_000,
+): Promise<Uint8Array> {
+  const deadline = Date.now() + timeoutMs;
+  // Fast path: the result event on the relays.
+  while (Date.now() < deadline) {
+    const results = await query(
+      { kinds: [30088], "#d": [roundId] },
+      2_000,
+      relayUrls,
+    );
+    if (results.length) {
+      const content = JSON.parse(results[0].content) as { signatureHex: string };
+      return hexToBytesLocal(content.signatureHex);
+    }
+    try {
+      const response = await fetch(`${baseUrl}/v1/rounds/${roundId}/signature`);
+      if (response.ok) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.length === 64) return bytes;
+      }
+    } catch {
+      // Coordinator unreachable — keep polling the relays.
+    }
+    await sleep(1_000);
+  }
+  throw new Error("Coordinator round did not produce a signature in time");
+}
+
+function hexToBytesLocal(hex: string): Uint8Array {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
 }
 
 function toHex(bytes: Uint8Array): string {

@@ -137,6 +137,13 @@ interface PartyRound {
    *  subtracted from its own share (the responder owns −ρ). */
   ownMasksW: Map<number, bigint>;
   ownMasksP: Map<number, bigint>;
+  /** Senders already answered in each MtA phase — the wire replays
+   *  messages (late-join history), and a SECOND answer would swap the mask
+   *  under the counterparty's already-recorded sum. Respond ONCE. */
+  respondedW: Set<number>;
+  respondedP: Set<number>;
+  weightsSent?: boolean;
+  mta3Sent?: boolean;
   partialSent?: boolean;
 }
 
@@ -195,6 +202,8 @@ export class ThresholdEcdsaParty {
       mta4: new Map(),
       ownMasksW: new Map(),
       ownMasksP: new Map(),
+      respondedW: new Set(),
+      respondedP: new Set(),
     };
     this.rounds.set(roundId, round);
     const ownR = secp256k1.getPublicKey(scalarToBytes(k), true);
@@ -230,18 +239,26 @@ export class ThresholdEcdsaParty {
       }
       case "mta1": {
         if (message.from === this.index) return [];
+        if (round.respondedW.has(message.from)) return []; // already answered this sender
         const senderPk = round.keys.get(message.from);
-        if (!senderPk) throw new Error(`mta1 before announce from ${message.from}`);
+        if (!senderPk) return []; // the announce is still in flight — the replay/retry covers it
         // ρ below N − product-bound: the plaintext never wraps the modulus.
         const rho = randomBelowBound(senderPk.n - PRODUCT_BOUND);
         const masked = paillierMask(senderPk, bigFromHex(message.enc), round.u, rho);
         // The responder owns −ρ: it must leave its own share short by exactly ρ.
         round.ownMasksW.set(message.from, rho);
+        round.respondedW.add(message.from);
         return [{ roundId: message.roundId, from: this.index, to: message.from, kind: "mta2", enc: bigToHex(masked) }];
       }
       case "mta2": {
+        if (process.env.ECDSA_DEBUG) {
+          console.log(`[party ${this.index}] mta2 to=${message.to} from=${message.from} size=${round.mta2.size}/${this.participants.length - 1} round=${message.roundId.slice(-10)}`);
+        }
         if (message.to !== this.index || message.from === this.index) return [];
         round.mta2.set(message.from, message.enc);
+        if (process.env.ECDSA_DEBUG) {
+          console.log(`[party ${this.index}] mta2 collected: ${round.mta2.size}/${this.participants.length - 1}`);
+        }
         if (round.mta2.size < this.participants.length - 1) return [];
         // wᵢ = kᵢuᵢ + Σⱼ≠ᵢ (kᵢuⱼ + ρᵢⱼ) − Σ masks used while responding
         let w = mod(round.k * round.u, CURVE_N);
@@ -257,7 +274,12 @@ export class ThresholdEcdsaParty {
       case "weights": {
         if (message.from === this.index) return [];
         round.weights.set(message.from, bigFromHex(message.w));
+        if (process.env.ECDSA_DEBUG) {
+          console.log(`[party ${this.index}] weights from ${message.from}: ${round.weights.size}/${this.participants.length - 1} round=${message.roundId.slice(-10)}`);
+        }
         if (round.weights.size < this.participants.length - 1) return [];
+        if (round.mta3Sent) return []; // already inverted — one emission is enough
+        round.mta3Sent = true;
         let w = round.ownW!;
         for (const [, value] of round.weights) w = mod(w + value, CURVE_N);
         if (w === 0n) throw new Error("Threshold ECDSA: degenerate nonce (w = 0) — retry");
@@ -268,11 +290,13 @@ export class ThresholdEcdsaParty {
       }
       case "mta3": {
         if (message.from === this.index) return [];
+        if (round.respondedP.has(message.from)) return []; // already answered this sender
         const senderPk = round.keys.get(message.from);
-        if (!senderPk) throw new Error(`mta3 before announce from ${message.from}`);
+        if (!senderPk) return []; // the announce is still in flight
         const rho = randomBelowBound(senderPk.n - PRODUCT_BOUND);
         const masked = paillierMask(senderPk, bigFromHex(message.enc), round.z, rho);
         round.ownMasksP.set(message.from, rho);
+        round.respondedP.add(message.from);
         return [{ roundId: message.roundId, from: this.index, to: message.from, kind: "mta4", enc: bigToHex(masked) }];
       }
       case "mta4": {

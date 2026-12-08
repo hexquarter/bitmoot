@@ -71,7 +71,12 @@ export async function publishTo(relayUrls: string[], event: Event): Promise<void
   const results = getPool().publish(relayUrls, event, { maxWait: 8000 });
   const settled = await Promise.allSettled(results);
   const ok = settled.some((r) => r.status === "fulfilled");
-  if (!ok) throw new Error("Failed to publish to any relay");
+  if (!ok) {
+    const reasons = settled
+      .map((r) => (r.status === "rejected" ? String(r.reason).slice(0, 80) : "ok"))
+      .join(" | ");
+    throw new Error(`Failed to publish to any relay (${event.id.slice(0, 8)}): ${reasons}`);
+  }
 }
 
 /** Query multiple relays for events matching the filter (deduplicated). */

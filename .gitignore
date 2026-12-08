@@ -29,3 +29,4 @@ dist-ssr
 .council-test-data/
 .council-e2e-db/
 .debug-council-db/
+.coordinator-key
