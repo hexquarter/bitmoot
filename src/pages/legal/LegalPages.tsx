@@ -33,7 +33,7 @@ function ReviewNotice() {
     <div className="my-8 rounded-lg border border-rule bg-bg-panel px-4 py-3 text-[13px]" style={{ borderLeft: "2px solid #E0B341" }}>
       <span className="mr-2 font-mono text-[10px] uppercase tracking-[.12em] text-pending">before you publish</span>
       <span className="text-ink-mid">
-        Highlighted values in <Fill>[brackets]</Fill> must be completed (registered office, SIREN/RCS, share capital, hosting provider, contact addresses). These documents are drafted for HexQuarter EURL's hosted BitMoot service and describe its non-custodial design, but they are not legal advice — have a French lawyer review them against your actual operations before going live.
+        Remaining values in <Fill>[brackets]</Fill> must be completed (RCS registration number, publication director, hosting provider, consumer mediator, publication date). These documents are drafted for HexQuarter EURL's hosted BitMoot service and describe its non-custodial design, but they are not legal advice — have a French lawyer review them against your actual operations before going live.
       </span>
     </div>
   );
@@ -83,12 +83,12 @@ export function LegalNoticePage() {
       <Section id="publisher" title="Publisher (Éditeur)">
         <ul className="ml-5 list-disc space-y-1.5">
           <li>Company: <b>HexQuarter EURL</b>, a single-member limited liability company under French law</li>
-          <li>Registered office: <Fill>[registered office address]</Fill></li>
-          <li>Share capital: <Fill>[amount] euros</Fill></li>
-          <li>Registration: RCS <Fill>[city]</Fill> <Fill>[SIREN / RCS number]</Fill></li>
-          <li>Intra-community VAT number: <Fill>[VAT number, if applicable]</Fill></li>
+          <li>Registered office: 28 Chemin du Bois Basselin, 88100 Saint-Dié-des-Vosges, France</li>
+          <li>Share capital: 500 euros</li>
+          <li>Registration: SIREN 941 692 360 · RCS <Fill>[Épinal — registration number]</Fill></li>
+          <li>Intra-community VAT number: FR10941692360</li>
           <li>Publication director: <Fill>[legal representative's full name]</Fill></li>
-          <li>Contact: <Fill>[contact@hexquarter.com]</Fill></li>
+          <li>Contact: <a href="mailto:legal@hexquarter.com">legal@hexquarter.com</a></li>
         </ul>
       </Section>
       <Section id="hosting" title="Hosting provider (Hébergeur)">
@@ -100,7 +100,7 @@ export function LegalNoticePage() {
       </Section>
       <Section id="service" title="About the service">
         <p>
-          This site provides access to BitMoot, an open-protocol governance and self-custodial treasury application built on Nostr and the Spark network. The hosted service (web application, hosted relays, hosted round coordinator) is operated by HexQuarter EURL. The underlying software is open source and may be self-hosted under its license.
+          This site provides access to BitMoot, an open-protocol governance and self-custodial treasury application built on Nostr and the Spark network. The hosted service (web application, hosted relays, hosted round coordinator) is operated by HexQuarter EURL. The underlying software is open source under the <a href="https://github.com/hexquarter/bitmoot" target="_blank" rel="noreferrer">GNU GPLv3</a>, available at <a href="https://github.com/hexquarter/bitmoot" target="_blank" rel="noreferrer">github.com/hexquarter/bitmoot</a>.
         </p>
         <p>
           HexQuarter EURL never holds users' keys, seeds or funds, and cannot move user funds. See the <Link to="/legal/terms">Terms of Service</Link> for the self-custody arrangements and the <Link to="/legal/privacy">Privacy Policy</Link> for data processing.
@@ -128,7 +128,7 @@ export function PrivacyPage() {
     >
       <Section id="controller" title="1. Who is responsible">
         <p>
-          The data controller for the hosted BitMoot service is <b>HexQuarter EURL</b>, <Fill>[registered office address]</Fill>, registered with the RCS of <Fill>[city]</Fill> under <Fill>[number]</Fill> ("HexQuarter", "we"). Contact for privacy matters: <Fill>[privacy@hexquarter.com]</Fill>.
+          The data controller for the hosted BitMoot service is <b>HexQuarter EURL</b>, 28 Chemin du Bois Basselin, 88100 Saint-Dié-des-Vosges, France, SIREN 941 692 360 ("HexQuarter", "we"). Contact for privacy matters: <a href="mailto:privacy@hexquarter.com">privacy@hexquarter.com</a>.
         </p>
         <p>
           BitMoot is self-custodial: your cryptographic keys are generated on your device (passkey-protected or imported by you) and are never transmitted to HexQuarter or anyone else. We therefore do not possess — and cannot access — the data that most services hold.
@@ -182,7 +182,7 @@ export function PrivacyPage() {
 
       <Section id="rights" title="6. Your rights">
         <p>
-          Under the GDPR you may request access, rectification, erasure, restriction, portability of your data, and object to processing based on legitimate interest. Contact <Fill>[privacy@hexquarter.com]</Fill>. You may also lodge a complaint with the CNIL (the French supervisory authority, cnil.fr) or the authority of your residence.
+          Under the GDPR you may request access, rectification, erasure, restriction, portability of your data, and object to processing based on legitimate interest. Contact <a href="mailto:privacy@hexquarter.com">privacy@hexquarter.com</a>. You may also lodge a complaint with the CNIL (the French supervisory authority, cnil.fr) or the authority of your residence.
         </p>
         <p>
           Two honest limits of a self-custodial, relay-based product: (1) we hold so little about you that "access to your data" mostly means your own signed events, which you already possess and can export from the app at any time; (2) events published to third-party relays are under those operators' control, and erasure requests are honored by each relay on a best-effort basis.
@@ -217,10 +217,10 @@ export function TermsPage() {
     >
       <Section id="scope" title="1. Who provides what">
         <p>
-          These terms govern the <b>hosted BitMoot service</b> — the web application, hosted Nostr relays and the hosted round coordinator — provided by <b>HexQuarter EURL</b>, <Fill>[registered office address]</Fill>, RCS <Fill>[city] [number]</Fill> ("HexQuarter", "we").
+          These terms govern the <b>hosted BitMoot service</b> — the web application, hosted Nostr relays and the hosted round coordinator — provided by <b>HexQuarter EURL</b>, 28 Chemin du Bois Basselin, 88100 Saint-Dié-des-Vosges, France, SIREN 941 692 360 ("HexQuarter", "we"). Contact: <a href="mailto:legal@hexquarter.com">legal@hexquarter.com</a>.
         </p>
         <p>
-          The BitMoot protocol and its reference implementation are <b>open source</b> and can be used entirely outside this service. Nothing in these terms restricts self-hosting or forking; the fee schedule is identical either way because it is computed by your own devices.
+          The BitMoot protocol and its reference implementation are <b>open source under the GNU GPLv3</b> (<a href="https://github.com/hexquarter/bitmoot" target="_blank" rel="noreferrer">github.com/hexquarter/bitmoot</a>) and can be used entirely outside this service. Nothing in these terms restricts self-hosting or forking; the fee schedule is identical either way because it is computed by your own devices.
         </p>
       </Section>
 
@@ -235,10 +235,10 @@ export function TermsPage() {
 
       <Section id="fees" title="3. Fees">
         <p>
-          Joining, governing, holding and self-hosting are free. The protocol fee applies to <b>outbound payments</b> made through the org wallet: <b>1% on payments under one bitcoin, 0.3% on payments of one bitcoin or more, always capped at 1,000,000 sats</b> per payment (the USDB equivalent applies to USDB transfers). The fee is shown on every proposal before the vote, is paid in bitcoin from the org's own wallet, and is collected by HexQuarter as the operator of the hosted network.
+          Joining, governing, holding and self-hosting are free — there is no subscription and no engagement. The protocol fee applies to <b>outbound payments</b> made through the org wallet: <b>1% on payments under one bitcoin, 0.3% on payments of one bitcoin or more, always capped at 1,000,000 sats</b> per payment (the USDB equivalent applies to USDB transfers). The fee is shown on every proposal before the vote, is paid in bitcoin from the org's own wallet, and is collected by HexQuarter as the operator of the hosted network.
         </p>
         <p>
-          We may change the fee schedule with <b>30 days' notice</b> published in the app and on this page. The fee in force for a given payment is the one displayed on the proposal that authorizes it. Network fees (Lightning routing, on-chain miner fees) are separate and paid to the networks, not to us.
+          The fee schedule may change; changes take effect when published on this page and in the app. You are never charged retroactively: the fee in force for a given payment is the one displayed on the proposal that authorizes it — every payment is priced before it is signed. Network fees (Lightning routing, on-chain miner fees) are separate and paid to the networks, not to us.
         </p>
       </Section>
 
@@ -280,7 +280,7 @@ export function TermsPage() {
 
       <Section id="ip" title="8. Intellectual property">
         <p>
-          The BitMoot protocol software is open source under its <Fill>[license name]</Fill>; you use it under that license. The "BitMoot" name, logo and site content are the property of HexQuarter EURL. You retain all rights to your org's content and your signed events.
+          The BitMoot protocol software is open source under the <b>GNU GPLv3</b> (<a href="https://github.com/hexquarter/bitmoot" target="_blank" rel="noreferrer">github.com/hexquarter/bitmoot</a>); you use it under that license. The "BitMoot" name, logo and site content are the property of HexQuarter EURL. You retain all rights to your org's content and your signed events.
         </p>
       </Section>
 
@@ -300,7 +300,7 @@ export function TermsPage() {
 
       <Section id="changes-tos" title="11. Changes to these terms">
         <p>
-          We publish changes on this page with a new effective date. Material changes are announced in the app with at least <b>30 days' notice</b>; continuing to use the hosted service after that period constitutes acceptance. <Fill>[Effective date: to set at publication]</Fill>
+          These terms can be updated at any time — there is no engagement on either side, and the protocol itself is open, so nothing holds you to a version you disagree with. Changes take effect when published on this page; the version in force on the date you used the service governs that use. <Fill>[Effective date: to set at publication]</Fill>
         </p>
       </Section>
     </LegalShell>
