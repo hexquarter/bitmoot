@@ -46,8 +46,8 @@ import {
   generateTestMnemonic,
   InProcessCouncilTransport,
   type CreatedCouncilWallet,
-} from "../src/lib/council/committee.ts";
-import { CommitteeSparkSigner } from "../src/lib/council/signer.ts";
+} from "../apps/web/src/lib/council/committee.ts";
+import { CommitteeSparkSigner } from "../apps/web/src/lib/council/signer.ts";
 import type { BreezSdk } from "@breeztech/breez-sdk-spark/nodejs";
 
 const MAX_SMOKE_SATS = 5_000;
@@ -190,9 +190,9 @@ async function main(): Promise<void> {
   console.log(`   balance ${before.balanceSats} → ${after.balanceSats} sats`);
 
   // ── 5. rotation: member leaves + joins; new council claims and pays ──
-  const { rotateForTest } = await import("../src/lib/council/committee.ts");
+  const { rotateForTest } = await import("../apps/web/src/lib/council/committee.ts");
   void rotateForTest;
-  const { buildResharePackage } = await import("../src/lib/council/shamir.ts");
+  const { buildResharePackage } = await import("../apps/web/src/lib/council/shamir.ts");
   void buildResharePackage;
   console.log("   (rotation on mainnet is exercised by the same code the regtest suite runs —");
   console.log("    skipped here to keep the smoke minimal; the regtest suite covers it end to end)");

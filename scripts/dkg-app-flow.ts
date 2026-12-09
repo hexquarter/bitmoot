@@ -22,8 +22,8 @@ import {
   contributeToPendingDkgCeremony,
   finalizeCouncilDkg,
   hasPendingDkgCeremony,
-} from "../src/lib/council/session.ts";
-import { publicChildTweak } from "../src/lib/council/threshold-derive.ts";
+} from "../apps/web/src/lib/council/session.ts";
+import { publicChildTweak } from "../apps/web/src/lib/council/threshold-derive.ts";
 
 const results: { name: string; ok: boolean; note?: string }[] = [];
 function record(name: string, ok: boolean, note?: string): void {
@@ -71,7 +71,7 @@ async function main(): Promise<void> {
   // Point the app's relay settings at the test relay — the session layer
   // publishes and queries through the configured relays, exactly like the
   // app does with its own relay set.
-  const { setSettings } = await import("../src/lib/settings.ts");
+  const { setSettings } = await import("../apps/web/src/lib/settings.ts");
   setSettings({ relays: RELAYS });
 
   const N = 4;
@@ -122,10 +122,10 @@ async function main(): Promise<void> {
   );
 
   // ── 6. the published config (all members finalize → one config) ──
-  const { query, Kind } = await import("../src/lib/nostr.ts");
+  const { query, Kind } = await import("../apps/web/src/lib/nostr.ts");
   const configEvents = await query({ kinds: [Kind.CouncilConfig], "#d": ["council"] }, 4_000, RELAYS);
   const config = configEvents
-    .map((e) => JSON.parse(e.content) as import("../src/lib/council/committee.ts").CouncilState)
+    .map((e) => JSON.parse(e.content) as import("../apps/web/src/lib/council/committee.ts").CouncilState)
     .sort((a, b) => b.createdAt - a.createdAt)[0];
   const configOk = Boolean(config?.purposes) && Object.keys(config!.purposes!).length === 5;
   record("6. published config carries all five purpose keys", configOk);

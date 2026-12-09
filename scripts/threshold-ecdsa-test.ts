@@ -18,16 +18,16 @@
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "@noble/hashes/utils.js";
-import { CURVE_N, pointFromScalar, scalarToBytes } from "../src/lib/council/shamir.ts";
-import { splitScalarWithCommitments } from "../src/lib/council/threshold-derive.ts";
+import { CURVE_N, pointFromScalar, scalarToBytes } from "../apps/web/src/lib/council/shamir.ts";
+import { splitScalarWithCommitments } from "../apps/web/src/lib/council/threshold-derive.ts";
 import {
   ThresholdEcdsaParty,
   runThresholdEcdsa,
   verifyEcdsaCompact,
   ecdsaDigest,
   type ThresholdEcdsaResult,
-} from "../src/lib/council/threshold-ecdsa.ts";
-import { paillierKeyGen, paillierEncrypt, paillierDecrypt, paillierAdd, paillierMul } from "../src/lib/council/paillier.ts";
+} from "../apps/web/src/lib/council/threshold-ecdsa.ts";
+import { paillierKeyGen, paillierEncrypt, paillierDecrypt, paillierAdd, paillierMul } from "../apps/web/src/lib/council/paillier.ts";
 
 const results: { name: string; ok: boolean; note?: string }[] = [];
 function record(name: string, ok: boolean, note?: string): void {

@@ -30,13 +30,13 @@ import {
   lagrangeCoefficients,
   scalarFromBytes,
   scalarToBytes,
-} from "../src/lib/council/shamir.ts";
+} from "../apps/web/src/lib/council/shamir.ts";
 import {
   publicChildTweak,
   scalarParticipantPubkey,
   verifyScalarShare,
   type ScalarShare,
-} from "../src/lib/council/threshold-derive.ts";
+} from "../apps/web/src/lib/council/threshold-derive.ts";
 import {
   adjustShareForEvenY,
   aggregateNonce,
@@ -47,7 +47,7 @@ import {
   verifyPartial,
   type SchnorrCommitment,
   type SchnorrPartial,
-} from "../src/lib/council/threshold-schnorr.ts";
+} from "../apps/web/src/lib/council/threshold-schnorr.ts";
 import {
   assembleDkgMemberFromRelay,
   announceDkgCreation,
@@ -57,12 +57,12 @@ import {
   assemblePurposeRotation,
   type DkgNostrDevice,
   type PurposeRotationPlan,
-} from "../src/lib/council/dkg-nostr.ts";
+} from "../apps/web/src/lib/council/dkg-nostr.ts";
 import {
   runClaimDecryptChain,
   claimPartialPiece,
   accumulatePiece,
-} from "../src/lib/council/claims.ts";
+} from "../apps/web/src/lib/council/claims.ts";
 
 const results: { name: string; ok: boolean; note?: string }[] = [];
 function record(name: string, ok: boolean, note?: string): void {
@@ -287,7 +287,7 @@ async function main(): Promise<void> {
 
     // Every next member assembles.
     const newShares = new Map<string, Map<number, ScalarShare>>();
-    let newCommitments: Map<number, import("../src/lib/council/threshold-derive.ts").ScalarCommitments> | null = null;
+    let newCommitments: Map<number, import("../apps/web/src/lib/council/threshold-derive.ts").ScalarCommitments> | null = null;
     for (const device of [...devices.slice(0, 4), joiner]) {
       const assembled = await assemblePurposeRotation(
         device.device as never,

@@ -31,8 +31,8 @@ import {
   generateTestMnemonic,
   InProcessCouncilTransport,
   type QuorumRequest,
-} from "../src/lib/council/committee.ts";
-import { councilRequestStatus, latestLiveRequest } from "../src/lib/council/nostr-transport.ts";
+} from "../apps/web/src/lib/council/committee.ts";
+import { councilRequestStatus, latestLiveRequest } from "../apps/web/src/lib/council/nostr-transport.ts";
 
 const M = 3;
 const NPUBS = Array.from({ length: 5 }, (_, i) => `member${i + 1}`);

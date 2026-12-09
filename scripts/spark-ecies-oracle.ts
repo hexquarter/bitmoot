@@ -6,9 +6,9 @@
  */
 import "@buildonspark/spark-sdk";
 import { secp256k1 } from "@noble/curves/secp256k1";
-import { scalarFromBytes, scalarToBytes } from "../src/lib/council/shamir.ts";
-import { sparkFrost } from "../src/lib/council/sparkfrost.ts";
-import { decryptFromSharedPoint } from "../src/lib/council/spark-user-frost.ts";
+import { scalarFromBytes, scalarToBytes } from "../apps/web/src/lib/council/shamir.ts";
+import { sparkFrost } from "../apps/web/src/lib/council/sparkfrost.ts";
+import { decryptFromSharedPoint } from "../apps/web/src/lib/council/spark-user-frost.ts";
 
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");

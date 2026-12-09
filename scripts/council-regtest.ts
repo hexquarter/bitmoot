@@ -17,7 +17,7 @@ import {
 } from "@breeztech/breez-sdk-spark/nodejs";
 import { readFileSync, writeFileSync } from "node:fs";
 import { execSync } from "node:child_process";
-import type { CeremonyBus } from "../src/lib/council/reshare.ts";
+import type { CeremonyBus } from "../apps/web/src/lib/council/reshare.ts";
 import "@buildonspark/spark-sdk"; // initializes Spark's WASM crypto for node
 import {
   CouncilMember,
@@ -25,8 +25,8 @@ import {
   createCouncilWallet,
   generateTestMnemonic,
   type CreatedCouncilWallet,
-} from "../src/lib/council/committee.ts";
-import { CommitteeSparkSigner } from "../src/lib/council/signer.ts";
+} from "../apps/web/src/lib/council/committee.ts";
+import { CommitteeSparkSigner } from "../apps/web/src/lib/council/signer.ts";
 
 const FAUCET_URL = process.env.FAUCET_URL ?? "https://api.lightspark.com/graphql/spark/rc";
 
@@ -376,7 +376,7 @@ async function main(): Promise<void> {
   // ── rotation: member 5 leaves, member 6 joins (Shamir resharing) ──
   console.log("── rotation: member5 leaves, member6 joins (resharing)");
   const { runRotationInProcess, planCouncilChange } = await import(
-    "../src/lib/council/reshare.ts"
+    "../apps/web/src/lib/council/reshare.ts"
   );
   const joinNpub = "member6";
   const activeNpubs = council.state.members.map((m) => m.npub).filter((n) => n !== "member5");
@@ -410,8 +410,8 @@ async function main(): Promise<void> {
     `gen ${nextState.generation}, ${nextState.members.length} members`,
   );
   // The leaver's old share no longer verifies against the new commitments.
-  const { verifyShare } = await import("../src/lib/council/shamir.ts");
-  const { commitmentsFromState } = await import("../src/lib/council/committee.ts");
+  const { verifyShare } = await import("../apps/web/src/lib/council/shamir.ts");
+  const { commitmentsFromState } = await import("../apps/web/src/lib/council/committee.ts");
   record(
     "departed member's share rejected against the new generation",
     !verifyShare(leaverShare, commitmentsFromState(nextState)),

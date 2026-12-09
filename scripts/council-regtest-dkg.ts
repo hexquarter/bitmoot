@@ -33,11 +33,11 @@ import {
   createCouncilWalletDkg,
   generateTestMnemonic,
   type CreatedCouncilWalletDkg,
-} from "../src/lib/council/committee.ts";
-import { CommitteeSparkSigner } from "../src/lib/council/signer.ts";
-import { identitySchnorrRound } from "../src/lib/council/threshold-schnorr.ts";
-import { scalarParticipantPubkey } from "../src/lib/council/threshold-derive.ts";
-import { hexToBytes } from "../src/lib/keys.ts";
+} from "../apps/web/src/lib/council/committee.ts";
+import { CommitteeSparkSigner } from "../apps/web/src/lib/council/signer.ts";
+import { identitySchnorrRound } from "../apps/web/src/lib/council/threshold-schnorr.ts";
+import { scalarParticipantPubkey } from "../apps/web/src/lib/council/threshold-derive.ts";
+import { hexToBytes } from "../apps/web/src/lib/keys.ts";
 import { secp256k1 } from "@noble/curves/secp256k1";
 
 const FAUCET_URL = process.env.FAUCET_URL ?? "https://api.lightspark.com/graphql/spark/rc";

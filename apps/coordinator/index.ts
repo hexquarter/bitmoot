@@ -33,8 +33,8 @@ import { SimplePool, finalizeEvent, generateSecretKey } from "nostr-tools";
 import type { Event } from "nostr-tools";
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { mod } from "@noble/curves/abstract/modular";
-import { CURVE_N, scalarToBytes } from "../src/lib/council/shamir.ts";
-import { eventToRoundMessage } from "../src/lib/council/ecdsa-round-nostr.ts";
+import { CURVE_N, scalarToBytes } from "../web/src/lib/council/shamir.ts";
+import { eventToRoundMessage } from "../web/src/lib/council/ecdsa-round-nostr.ts";
 
 const PORT = Number(process.env.COORDINATOR_PORT ?? 8090);
 const RELAYS = (process.env.COORDINATOR_RELAYS ?? "ws://127.0.0.1:7790").split(",").map((s) => s.trim());

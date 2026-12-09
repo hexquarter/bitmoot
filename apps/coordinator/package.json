@@ -1,0 +1,14 @@
+{
+  "name": "@bitmoot/coordinator",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "The Node reference coordinator — local development and e2e testing. The hosted deployment is apps/coordinator-worker (Cloudflare).",
+  "scripts": {
+    "start": "tsx index.ts"
+  },
+  "dependencies": {
+    "@noble/curves": "^1.9.7",
+    "nostr-tools": "^2.26.0"
+  }
+}

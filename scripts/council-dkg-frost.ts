@@ -22,14 +22,14 @@ import {
   scalarFromBytes,
   scalarToBytes,
   type CouncilNetworkConfig,
-} from "../src/lib/council/shamir.ts";
+} from "../apps/web/src/lib/council/shamir.ts";
 import {
   publicChildTweak,
   scalarParticipantPubkey,
   splitScalarWithCommitments,
   verifyScalarShare,
   type ScalarShare,
-} from "../src/lib/council/threshold-derive.ts";
+} from "../apps/web/src/lib/council/threshold-derive.ts";
 import {
   assembleDkgMemberShare,
   createDkgContribution,
@@ -37,7 +37,7 @@ import {
   dkgPurposeMaterial,
   DKG_PURPOSES,
   type DkgContribution,
-} from "../src/lib/council/dkg.ts";
+} from "../apps/web/src/lib/council/dkg.ts";
 import {
   aggregateUserNonceCommitment,
   aggregateUserPartial,
@@ -45,12 +45,12 @@ import {
   userFrostPublicParams,
   userNoncePiece,
   userPartialPiece,
-} from "../src/lib/council/committee-frost.ts";
-import { computeSparkUserPartial, tapTweakScalar } from "../src/lib/council/spark-user-frost.ts";
+} from "../apps/web/src/lib/council/committee-frost.ts";
+import { computeSparkUserPartial, tapTweakScalar } from "../apps/web/src/lib/council/spark-user-frost.ts";
 import {
   createCouncilWalletDkg,
   InProcessCouncilTransport,
-} from "../src/lib/council/committee.ts";
+} from "../apps/web/src/lib/council/committee.ts";
 import {
   adjustShareForEvenY,
   identityNonces,
@@ -59,7 +59,7 @@ import {
   type IdentityRoundTransport,
   type SchnorrCommitment,
   type SchnorrPartial,
-} from "../src/lib/council/threshold-schnorr.ts";
+} from "../apps/web/src/lib/council/threshold-schnorr.ts";
 
 const results: { name: string; ok: boolean; note?: string }[] = [];
 function record(name: string, ok: boolean, note?: string): void {

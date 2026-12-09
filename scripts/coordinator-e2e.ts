@@ -10,7 +10,7 @@
  * members that never hold the key, coordinated by a service that sees only
  * masked values. Run the coordinator first:
  *
- *   npx tsx coordinator/index.ts            (relays: ws://localhost:7777)
+ *   yarn coordinator                        (relays: ws://localhost:7777)
  *   npx tsx scripts/coordinator-e2e.ts
  */
 
@@ -18,12 +18,12 @@ import { SimplePool, finalizeEvent, generateSecretKey, getPublicKey } from "nost
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "@noble/hashes/utils.js";
-import { CURVE_N, pointFromScalar, scalarFromBytes, scalarToBytes } from "../src/lib/council/shamir.ts";
-import { splitScalarWithCommitments } from "../src/lib/council/threshold-derive.ts";
-import { startCouncilMemberListener } from "../src/lib/council/nostr-transport.ts";
-import { NostrCouncilTransport } from "../src/lib/council/nostr-transport.ts";
-import type { CouncilState } from "../src/lib/council/committee.ts";
-import { hexToBytes } from "../src/lib/keys.ts";
+import { CURVE_N, pointFromScalar, scalarFromBytes, scalarToBytes } from "../apps/web/src/lib/council/shamir.ts";
+import { splitScalarWithCommitments } from "../apps/web/src/lib/council/threshold-derive.ts";
+import { startCouncilMemberListener } from "../apps/web/src/lib/council/nostr-transport.ts";
+import { NostrCouncilTransport } from "../apps/web/src/lib/council/nostr-transport.ts";
+import type { CouncilState } from "../apps/web/src/lib/council/committee.ts";
+import { hexToBytes } from "../apps/web/src/lib/keys.ts";
 
 const RELAYS = (process.env.COORDINATOR_RELAYS ?? "ws://127.0.0.1:7790").split(",").map((s) => s.trim());
 const COORDINATOR_URL = process.env.COORDINATOR_URL ?? "http://localhost:8090";
@@ -79,7 +79,7 @@ async function waitCoordinatorReady(): Promise<void> {
       await sleep(1_000);
     }
   }
-  throw new Error(`Coordinator not reachable at ${COORDINATOR_URL} — start it: npx tsx coordinator/index.ts`);
+  throw new Error(`Coordinator not reachable at ${COORDINATOR_URL} — start it: yarn coordinator`);
 }
 
 // RAW WS capture: do the client connections RECEIVE the relay's frames?

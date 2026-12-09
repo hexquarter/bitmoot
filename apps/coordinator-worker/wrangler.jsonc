@@ -1,0 +1,33 @@
+/**
+ * BitMoot hosted coordinator — Cloudflare Worker + Durable Objects.
+ *
+ * One RoundDO per round: it owns the round state (partials/announces),
+ * holds outbound WebSocket connections to the configured relays, watches
+ * the round's Nostr traffic, combines partials at quorum, publishes the
+ * verified result, and rotates the participant subset while the round is
+ * open (DO alarm instead of setInterval).
+ *
+ * It is a DUMB COMBINER: it sees masked partials only — the complete
+ * identity key never exists anywhere, including here.
+ */
+
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bitmoot-coordinator",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "ROUND", "class_name": "RoundDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoundDO"] }],
+  // Comma-separated relay list. The hosted relay first, public relays as
+  // backup — the same primary/backup split the app uses.
+  "vars": {
+    "RELAYS": "wss://relay.bitmoot.xyz,wss://relay.damus.io,wss://nos.lol"
+  },
+  "observability": { "enabled": true }
+  // SECRET (set with `wrangler secret put COORDINATOR_KEY`): the combiner's
+  // Nostr identity key, hex-encoded — used to sign the 30083 round requests
+  // and the 30088 results. For local dev, copy .dev.vars.example.
+}

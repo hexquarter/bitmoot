@@ -1,0 +1,21 @@
+{
+  "name": "@bitmoot/coordinator-worker",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "The hosted BitMoot coordinator as a Cloudflare Worker: one Durable Object per round, watching the relays and combining partials it can never turn into a key.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@noble/curves": "^1.9.7",
+    "nostr-tools": "^2.26.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261207.1",
+    "typescript": "~6.0.2",
+    "wrangler": "^4.172.1"
+  }
+}

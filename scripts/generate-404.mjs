@@ -5,7 +5,8 @@ import { existsSync, writeFileSync } from "node:fs";
  * deep link in sessionStorage and sends the browser to the app root, where
  * src/main.tsx restores the original URL before React Router mounts.
  */
-const hasCustomDomain = existsSync(new URL("../public/CNAME", import.meta.url));
+// Runs with cwd = apps/web (the workspace that builds). Paths are cwd-relative.
+const hasCustomDomain = existsSync("public/CNAME");
 const repo = process.env.GITHUB_REPOSITORY?.split("/")[1];
 const base =
   process.env.BASE_PATH || (hasCustomDomain ? "/" : repo ? `/${repo}/` : "/");
@@ -31,5 +32,5 @@ const html = `<!doctype html>
 </html>
 `;
 
-writeFileSync(new URL("../dist/404.html", import.meta.url), html);
+writeFileSync(new URL("file://" + process.cwd() + "/dist/404.html"), html);
 console.log(`Generated dist/404.html with base ${base}`);

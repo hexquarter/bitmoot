@@ -1,0 +1,18 @@
+services:
+  strfry:
+    build:
+      context: ../..
+      dockerfile: infra/relay-strfry/Dockerfile
+    image: bitmoot-relay:latest
+    restart: unless-stopped
+    ports:
+      # Loopback only — exposure goes through the Cloudflare tunnel.
+      - "127.0.0.1:7777:7777"
+    volumes:
+      - strfry-db:/var/lib/strfry
+      - ./strfry.conf:/etc/strfry/strfry.conf:ro
+      - ./policy:/opt/strfry/policy:ro
+    environment:
+      POLICY_STATE_PATH: /var/lib/strfry/policy-state.json
+volumes:
+  strfry-db:

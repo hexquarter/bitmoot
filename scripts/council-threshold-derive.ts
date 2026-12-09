@@ -26,7 +26,7 @@ import { HDKey } from "@scure/bip32";
 import { schnorr, secp256k1 } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { mnemonicToSeed } from "@scure/bip39";
-import { canonicalSeed, type CouncilNetworkConfig } from "../src/lib/council/shamir.ts";
+import { canonicalSeed, type CouncilNetworkConfig } from "../apps/web/src/lib/council/shamir.ts";
 import {
   PURPOSE_KEYS,
   combineScalarShares,
@@ -41,15 +41,15 @@ import {
   verifyScalarShare,
   type ScalarShare,
   type ScalarCommitments,
-} from "../src/lib/council/threshold-derive.ts";
+} from "../apps/web/src/lib/council/threshold-derive.ts";
 import {
   createCouncilWallet,
   generateTestMnemonic,
   CouncilMember,
   InProcessCouncilTransport,
   type CouncilState,
-} from "../src/lib/council/committee.ts";
-import { signingChildIndex } from "../src/lib/council/keys.ts";
+} from "../apps/web/src/lib/council/committee.ts";
+import { signingChildIndex } from "../apps/web/src/lib/council/keys.ts";
 import {
   adjustShareForEvenY,
   identityNonces,
@@ -58,7 +58,7 @@ import {
   type IdentityRoundTransport,
   type SchnorrCommitment,
   type SchnorrPartial,
-} from "../src/lib/council/threshold-schnorr.ts";
+} from "../apps/web/src/lib/council/threshold-schnorr.ts";
 
 const results: { name: string; ok: boolean; note?: string }[] = [];
 function record(name: string, ok: boolean, note?: string): void {

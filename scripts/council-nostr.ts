@@ -18,24 +18,24 @@ import { SimplePool } from "nostr-tools";
 import { bytesToHex } from "@noble/curves/utils";
 import { startTestRelay } from "./test-relay.ts";
 import "@buildonspark/spark-sdk";
-import { councilRequestStatus, latestLiveRequest } from "../src/lib/council/nostr-transport.ts";
+import { councilRequestStatus, latestLiveRequest } from "../apps/web/src/lib/council/nostr-transport.ts";
 import {
   createCouncilWallet,
   generateTestMnemonic,
   type CouncilState,
-} from "../src/lib/council/committee.ts";
-import type { SeedShare } from "../src/lib/council/shamir.ts";
+} from "../apps/web/src/lib/council/committee.ts";
+import type { SeedShare } from "../apps/web/src/lib/council/shamir.ts";
 import {
   NostrCouncilTransport,
   startCouncilMemberListener,
-} from "../src/lib/council/nostr-transport.ts";
+} from "../apps/web/src/lib/council/nostr-transport.ts";
 import {
   announceCouncilRotation,
   finalizeCouncilRotation,
   runRotationContributor,
   runRotationJoiner,
   type CouncilNostrDevice,
-} from "../src/lib/council/reshare-nostr.ts";
+} from "../apps/web/src/lib/council/reshare-nostr.ts";
 
 const results: { name: string; ok: boolean; note?: string }[] = [];
 function record(name: string, ok: boolean, note?: string): void {

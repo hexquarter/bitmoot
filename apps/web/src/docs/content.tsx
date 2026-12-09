@@ -603,7 +603,7 @@ const PAGES: DocPage[] = [
         id: "run",
         title: "Running one",
         body: (
-          <Code>{`COORDINATOR_RELAYS=ws://127.0.0.1:7790 npx tsx coordinator/index.ts
+          <Code>{`COORDINATOR_RELAYS=ws://127.0.0.1:7790 yarn coordinator
 # → coordinator ready at http://localhost:8090
 
 # the wallet finds it via VITE_COORDINATOR_URL (or BITMOOT_COORDINATOR_URL
@@ -730,7 +730,8 @@ const PAGES: DocPage[] = [
               </thead>
               <tbody>
                 <tr><td>Dev relay</td><td className="font-mono">npx tsx scripts/dev-relay.ts</td><td>:7790 (RELAY_PORT, RELAY_TRACE)</td></tr>
-                <tr><td>Coordinator</td><td className="font-mono">npx tsx coordinator/index.ts</td><td>:8090 (COORDINATOR_RELAYS, PORT)</td></tr>
+                <tr><td>Coordinator (Node, dev)</td><td className="font-mono">yarn coordinator</td><td>:8090 (COORDINATOR_RELAYS, COORDINATOR_KEY)</td></tr>
+                <tr><td>Coordinator (hosted)</td><td className="font-mono">apps/coordinator-worker · wrangler deploy</td><td>Cloudflare Worker, one Durable Object per round (COORDINATOR_KEY secret)</td></tr>
                 <tr><td>App</td><td className="font-mono">npm run dev</td><td>Vite dev server; VITE_COORDINATOR_URL</td></tr>
                 <tr><td>Spark operators</td><td className="font-mono">docker compose -f deploy/spark-regtest.yaml up</td><td>3 SOs + bitcoind + electrs (REST :30002)</td></tr>
               </tbody>

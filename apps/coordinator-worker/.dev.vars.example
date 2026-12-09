@@ -1,0 +1,3 @@
+# Local dev secrets for `wrangler dev` — copy to .dev.vars (gitignored).
+# Generate a hex key: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+COORDINATOR_KEY=0000000000000000000000000000000000000000000000000000000000000000

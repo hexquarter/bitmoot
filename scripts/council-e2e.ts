@@ -25,23 +25,23 @@ import {
   generateTestMnemonic,
   pointToHex,
   type CouncilState,
-} from "../src/lib/council/committee.ts";
-import { splitWithCommitments, verifyShare, lagrangeCoefficients } from "../src/lib/council/shamir.ts";
-import { deriveAccountSecret, pubkeyOf } from "../src/lib/council/keys.ts";
+} from "../apps/web/src/lib/council/committee.ts";
+import { splitWithCommitments, verifyShare, lagrangeCoefficients } from "../apps/web/src/lib/council/shamir.ts";
+import { deriveAccountSecret, pubkeyOf } from "../apps/web/src/lib/council/keys.ts";
 import {
   identitySchnorrRound,
   participantKeyFromCommitments,
   adjustShareForEvenY,
   type ParticipantKeys,
-} from "../src/lib/council/threshold-schnorr.ts";
-import { NostrCouncilTransport, startCouncilMemberListener } from "../src/lib/council/nostr-transport.ts";
+} from "../apps/web/src/lib/council/threshold-schnorr.ts";
+import { NostrCouncilTransport, startCouncilMemberListener } from "../apps/web/src/lib/council/nostr-transport.ts";
 import {
   announceCouncilRotation,
   finalizeCouncilRotation,
   runRotationContributor,
   runRotationJoiner,
-} from "../src/lib/council/reshare-nostr.ts";
-import { canonicalSeed } from "../src/lib/council/shamir.ts";
+} from "../apps/web/src/lib/council/reshare-nostr.ts";
+import { canonicalSeed } from "../apps/web/src/lib/council/shamir.ts";
 
 const results: { name: string; ok: boolean; note?: string }[] = [];
 function record(name: string, ok: boolean, note?: string): void {
