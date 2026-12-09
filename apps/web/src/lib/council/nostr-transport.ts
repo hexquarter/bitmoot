@@ -1,6 +1,6 @@
 import { SimplePool } from "nostr-tools";
-import type { Event } from "nostr-tools";
-import { Kind, publishTo, query, relays, tagValue } from "../nostr.ts";
+import type { Event , VerifiedEvent } from "nostr-tools";
+import { Kind, normalizeAuthEvent, publishTo, query, relays, tagValue } from "../nostr.ts";
 import {
   commitmentsFromState,
   pointToHex,
@@ -640,6 +640,34 @@ export function startCouncilMemberListener(
   const pool = options?.pool ?? new SimplePool();
   const relayUrls = options?.relayUrls ?? relays();
   const answered = new Set<string>();
+
+  /**
+   * Publish through THIS device's pool. NIP-42 auth is per-connection and
+   * the relay requires authed == author, so a member device must publish
+   * as ITSELF — never through a shared/global pool (runbook §9).
+   */
+  const publishViaDevicePool = async (event: Event): Promise<void> => {
+    let toPublish = event;
+    // NIP-70: protected marker (["-", ""] tag, part of the signature) —
+    // re-sign with this device's signer if the builder didn't include it.
+    if (!event.tags.some((t) => t[0] === "-")) {
+      toPublish = await member.signer.signEvent({
+        kind: event.kind,
+        created_at: event.created_at,
+        tags: [...event.tags, ["-", ""]],
+        content: event.content,
+      });
+    }
+    const results = pool.publish(relayUrls, toPublish, {
+      maxWait: 8000,
+      onauth: (authTemplate) => member.signer.signEvent(normalizeAuthEvent(authTemplate)) as Promise<VerifiedEvent>,
+    });
+    const settled = await Promise.allSettled(results);
+    if (!settled.some((r) => r.status === "fulfilled")) {
+      const reasons = settled.map((r) => (r.status === "rejected" ? String(r.reason).slice(0, 80) : "ok"));
+      throw new Error(`publish rejected on all relays: ${reasons.join(" | ")}`);
+    }
+  };
   /** Round-1 nonce pairs awaiting their phase-2 signing request. */
   const nonceStore = new Map<string, { d: Uint8Array; e: Uint8Array }>();
   const currentState = () =>
@@ -654,28 +682,33 @@ export function startCouncilMemberListener(
   const paillierKeys = new Map<string, Promise<PaillierKeyPair>>();
 
 
-  const unsub = pool.subscribeMany(
+  // NOTE: two separate single-filter subscriptions. nostr-tools' subscribe
+  // path wraps a filters ARRAY into a nested array on the wire
+  // (["REQ", id, [[f1],[f2]]]) which strict relays (strfry) reject with
+  // "bad req: provided filter is not an object" — single-object filters
+  // produce the correct frame. The listener dedups by event id, so history
+  // replays are harmless.
+  const onEvent = (event: Event) => {
+    handleEvent(event).catch((error) => {
+      if (process.env.COUNCIL_DEBUG) {
+        console.log(`[listener ${member.signer.pubkey.slice(0, 8)}] handler error:`, String(error).slice(0, 160));
+      }
+    });
+  };
+  const unsub1 = pool.subscribeMany(
     relayUrls,
-    [
-      // NOTE: no `since: 0` — nostr-rs-relay refuses to parse a zero-valued
-      // since and drops the WHOLE subscription ("could not parse command").
-      // The listener dedups by event id, so history replays are harmless.
-      { kinds: [Kind.CouncilRequest], "#p": [member.signer.pubkey] },
-      { kinds: [Kind.CouncilResponse], since: Math.floor(Date.now() / 1000) },
-    ] as never,
-    {
-      onevent: (event: Event) => {
-        handleEvent(event).catch((error) => {
-          if (process.env.COUNCIL_DEBUG) {
-            console.log(`[listener ${member.signer.pubkey.slice(0, 8)}] handler error:`, String(error).slice(0, 160));
-          }
-        });
-      },
-    },
+    { kinds: [Kind.CouncilRequest], "#p": [member.signer.pubkey] } as never,
+    { onevent: onEvent },
+  );
+  const unsub2 = pool.subscribeMany(
+    relayUrls,
+    { kinds: [Kind.CouncilResponse], since: Math.floor(Date.now() / 1000) } as never,
+    { onevent: onEvent },
   );
 
   return () => {
-    unsub.close();
+    unsub1.close();
+    unsub2.close();
   };
 
   /**
@@ -712,8 +745,7 @@ export function startCouncilMemberListener(
           }],
         }),
       );
-      await publishTo(
-        relayUrls,
+      await publishViaDevicePool(
         await member.signer.signEvent({
           kind: Kind.CouncilResponse,
           tags: [["e", event.id], ["p", event.pubkey]],
@@ -769,8 +801,7 @@ export function startCouncilMemberListener(
       event.pubkey,
       JSON.stringify({ v: 1, requestId: content.requestId, partials: [{ index: partial.index, partial: toHex(partial.partial) }] }),
     );
-    await publishTo(
-      relayUrls,
+    await publishViaDevicePool(
       await member.signer.signEvent({
         kind: Kind.CouncilResponse,
         tags: [["e", event.id], ["p", event.pubkey]],
@@ -819,10 +850,16 @@ export function startCouncilMemberListener(
       // loop is busy (keygen, other rounds) — a transient retry fixes it.
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          await publishTo(
-            relayUrls,
+          await publishViaDevicePool(
             await roundMessageToEvent(member.signer, message),
           );
+          if (message.kind === "partial" && process.env.ECDSA_DEBUG) {
+            const party = ecdsaParties.get(roundId);
+            if (party) {
+              const s = party.debugState(roundId);
+              console.log(`[listener ${member.signer.pubkey.slice(0, 6)}] PARTIAL DUMP round=${roundId.slice(-10)} k=${s.k.toString(16)} u=${s.u.toString(16)} ownW=${s.ownW?.toString(16)} c=${s.c?.toString(16)} r=${s.r?.toString(16)} points=${JSON.stringify(s.points)}`);
+            }
+          }
           break;
         } catch (error) {
           if (process.env.ECDSA_DEBUG) {
@@ -886,7 +923,9 @@ export function startCouncilMemberListener(
     // earlier announces/MtA traffic — feed the round's relay history through
     // the party (its per-sender maps are idempotent, so replays are safe).
     const history = await query(
-      { kinds: [Kind.CouncilResponse], "#d": [detail.roundId] },
+      // strfry does not index custom tag names — collect by the council's
+      // authors; the round filter is applied in code by the party parser.
+      { kinds: [Kind.CouncilResponse], authors: currentState().members.map((m) => m.npub) },
       3_000,
       relayUrls,
     );
@@ -980,8 +1019,7 @@ export function startCouncilMemberListener(
         }),
       );
       void share;
-      await publishTo(
-        relayUrls,
+      await publishViaDevicePool(
         await member.signer.signEvent({
           kind: Kind.CouncilResponse,
           tags: [["e", event.id], ["p", event.pubkey]],
@@ -1015,8 +1053,7 @@ export function startCouncilMemberListener(
             v2: toHex(share!.v2),
           }) as string);
     const ciphertext = await member.signer.nip44EncryptTo(event.pubkey, body);
-    await publishTo(
-      relayUrls,
+    await publishViaDevicePool(
       await member.signer.signEvent({
         kind: Kind.CouncilResponse,
         tags: [

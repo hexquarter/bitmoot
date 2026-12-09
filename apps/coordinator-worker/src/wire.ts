@@ -24,7 +24,10 @@ export type EcdsaRoundMessage =
 export function eventToRoundMessage(event: Event): EcdsaRoundMessage | null {
   try {
     const parsed = JSON.parse(event.content) as { v: number } & EcdsaRoundMessage;
-    if (parsed.v !== 1 || !parsed.kind || parsed.roundId !== event.tags.find((t) => t[0] === "d")?.[1]) {
+    // The d tag is `${roundId}:${from}:${kind}:${ts}` (NIP-33 replacement
+    // protection) — the message's roundId is its first segment.
+    const dTag = event.tags.find((t) => t[0] === "d")?.[1] ?? "";
+    if (parsed.v !== 1 || !parsed.kind || !dTag.startsWith(`${parsed.roundId}:`)) {
       return null;
     }
     return parsed;

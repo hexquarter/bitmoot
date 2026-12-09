@@ -1,12 +1,10 @@
 services:
   strfry:
-    build:
-      context: ../..
-      dockerfile: infra/relay-strfry/Dockerfile
+    build: .
     image: bitmoot-relay:latest
     restart: unless-stopped
     ports:
-      # Loopback only — exposure goes through the Cloudflare tunnel.
+      # Loopback only — exposure goes through the Cloudflare tunnel/proxy.
       - "127.0.0.1:7777:7777"
     volumes:
       - strfry-db:/var/lib/strfry
@@ -14,5 +12,25 @@ services:
       - ./policy:/opt/strfry/policy:ro
     environment:
       POLICY_STATE_PATH: /var/lib/strfry/policy-state.json
+      POLICY_DEBUG: "1" 
+
+  # TLS edge on the VPS itself: terminates wss://relay.bitmoot.xyz from the
+  # Cloudflare proxy and forwards to strfry on loopback. `tls internal` keeps
+  # bootstrapping deterministic (no ACME round-trip through the proxy); it
+  # pairs with Cloudflare's Full (non-strict) mode. Swap to Let's Encrypt if
+  # the zone enforces Full (strict).
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
 volumes:
   strfry-db:
+  caddy-data:
+  caddy-config:

@@ -18,8 +18,10 @@ import { SimplePool, finalizeEvent, generateSecretKey, getPublicKey } from "nost
 import { secp256k1 } from "@noble/curves/secp256k1";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { randomBytes } from "@noble/hashes/utils.js";
+import { writeFileSync } from "node:fs";
 import { CURVE_N, pointFromScalar, scalarFromBytes, scalarToBytes } from "../apps/web/src/lib/council/shamir.ts";
 import { splitScalarWithCommitments } from "../apps/web/src/lib/council/threshold-derive.ts";
+import { createPool } from "../apps/web/src/lib/nostr.ts";
 import { startCouncilMemberListener } from "../apps/web/src/lib/council/nostr-transport.ts";
 import { NostrCouncilTransport } from "../apps/web/src/lib/council/nostr-transport.ts";
 import type { CouncilState } from "../apps/web/src/lib/council/committee.ts";
@@ -48,14 +50,18 @@ function makeMemberDevice(
 ) {
   sk = sk ?? generateSecretKey();
   const pubkey = getPublicKey(sk);
+  const deviceSigner = {
+    pubkey,
+    signEvent: (template: Parameters<ReturnType<typeof finalizeEvent> extends never ? never : never>) => Promise.resolve(finalizeEvent(template, sk as Uint8Array)) as never,
+    nip44EncryptTo: async () => "",
+    nip44DecryptFrom: async () => "",
+  };
+  // NIP-42 auth is per-connection: every simulated device gets its OWN pool
+  // so it authenticates as itself (runbook §9).
+  const devicePool = createPool(deviceSigner as never);
   const listener = startCouncilMemberListener(
     {
-      signer: {
-        pubkey,
-        signEvent: (template) => Promise.resolve(finalizeEvent(template, sk as Uint8Array)),
-        nip44EncryptTo: async () => "",
-        nip44DecryptFrom: async () => "",
-      },
+      signer: deviceSigner as never,
       state,
       policy: (context) => policy(context),
       share: null,
@@ -65,7 +71,7 @@ function makeMemberDevice(
         shareEvenY: share.v,
       },
     },
-    { relayUrls: RELAYS },
+    { pool: devicePool, relayUrls: RELAYS },
   );
   return { index: shareIndex, pubkey, listener, sk };
 }
@@ -109,6 +115,9 @@ async function main(): Promise<void> {
 
   // The identity key: Shamir-shared 3-of-5 across the simulated members.
   const identitySecret = scalarFromBytes(randomBytes(32));
+  if (process.env.ECDSA_DEBUG) {
+    writeFileSync("/tmp/e2e-identity-secret.txt", scalarToBytes(identitySecret).toString("hex"));
+  }
   const identityPubkey = pointFromScalar(identitySecret);
   const { shares } = splitScalarWithCommitments(scalarToBytes(identitySecret), 3, [1, 2, 3, 4, 5]);
   const state: CouncilState = {
@@ -129,7 +138,14 @@ async function main(): Promise<void> {
   const devices = shares.map((share, i) =>
     makeMemberDevice(i + 1, share, state, identityPubkey, () => true, memberKeys[i]),
   );
+  if (process.env.ECDSA_DEBUG) {
+    writeFileSync("/tmp/e2e-shares.json", JSON.stringify(shares.map((s) => ({ index: s.index, v: Array.from(s.v).map((b) => b.toString(16).padStart(2, "0")).join("") }))));
+  }
   console.log("   gen1 pubkeys:", devices.map((d) => d.pubkey.slice(0, 8)).join(","));
+  if (process.env.ECDSA_DEBUG) {
+    writeFileSync("/tmp/e2e-shares.json", JSON.stringify(shares.map((s) => ({ index: s.index, v: Array.from(s.v).map((b) => b.toString(16).padStart(2, "0")).join("") }))));
+    console.log("   shares dumped to /tmp/e2e-shares.json");
+  }
 
   console.log("── opening a signing round THROUGH the coordinator");
   const digest = sha256(new TextEncoder().encode("coordinator e2e payment binding"));

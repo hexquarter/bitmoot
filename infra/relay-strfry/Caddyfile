@@ -1,0 +1,9 @@
+# TLS edge for the strfry relay. Cloudflare (proxied) terminates the client
+# side; this terminates the Cloudflare → origin hop and forwards to strfry
+# on loopback.
+relay.bitmoot.xyz {
+	reverse_proxy strfry:7777
+	# Deterministic bootstrap: caddy's internal CA (pairs with Cloudflare's
+	# Full mode). If the zone enforces Full (strict), switch to `tls` (LE).
+	tls internal
+}

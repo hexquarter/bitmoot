@@ -1,6 +1,7 @@
 import { SimplePool } from "nostr-tools";
 import type { Event, EventTemplate, Filter, VerifiedEvent } from "nostr-tools";
 import { getSettings } from "./settings.ts";
+import { getSigner } from "./auth.ts";
 
 /**
  * Nostr transport layer.
@@ -49,10 +50,65 @@ export const Kind = {
 
 export type NostrEvent = Event;
 
-let pool: SimplePool | null = null;
+/** NIP-42 auth events must carry the relay tag exactly as the relay's
+ *  serviceUrl — nostr-tools normalizes bare-host URLs WITH a trailing
+ *  slash ("wss://host/"), which strict relays (strfry) reject. */
+export function normalizeAuthEvent(template: EventTemplate): EventTemplate {
+  return {
+    ...template,
+    tags: template.tags.map((t) => (t[0] === "relay" ? ["relay", t[1].replace(/\/+$/, "")] : t)),
+  };
+}
 
-export function getPool(): SimplePool {
-  if (!pool) pool = new SimplePool();
+/**
+ * One pool per signer. NIP-42 auth is per-connection, and the relay
+ * requires the AUTHENTICATED key to equal the event author — so two
+ * identities sharing a pool would break each other's writes. In the real
+ * app a device has one signer (one pool); test harnesses that simulate
+ * several devices in one process get one pool each.
+ */
+const pools = new Map<string, SimplePool>();
+
+/** The pool for a given author (or the anonymous shared pool for reads). */
+export function getPool(authorPubkey?: string): SimplePool {
+  const key = authorPubkey ?? "anon";
+  let pool = pools.get(key);
+  if (!pool) {
+    // automaticallyAuth is supported at runtime; the shipped types lag.
+    const opts = {
+      // NIP-42: relays that gate writes behind an auth challenge (the hosted
+      // relay does) get answered with THIS pool's signer — resolved at
+      // challenge time. The anonymous pool has no signer to authenticate
+      // with, so auth-gated relays will refuse its writes.
+      automaticallyAuth: () => (authTemplate: EventTemplate) => {
+        const signer = getSigner();
+        if (authorPubkey && (!signer || signer.pubkey !== authorPubkey)) {
+          return Promise.reject(new Error("sign in to authenticate with the relay"));
+        }
+        return signer!.signEvent(normalizeAuthEvent(authTemplate));
+      },
+    } as never;
+    pool = new SimplePool(opts);
+    pools.set(key, pool);
+  }
+  return pool;
+}
+
+/** Creates an ISOLATED pool for a specific signer (test harnesses / tools
+ *  that drive several identities from one process). The signer is captured
+ *  by the closure, so the pool always authenticates as THAT identity. */
+export function createPool(signer: {
+  pubkey: string;
+  signEvent(template: EventTemplate): Promise<VerifiedEvent>;
+}): SimplePool {
+  const existing = pools.get(signer.pubkey);
+  if (existing) return existing;
+  const opts = {
+    automaticallyAuth: () => (authTemplate: EventTemplate) =>
+      signer.signEvent(normalizeAuthEvent(authTemplate)),
+  } as never;
+  const pool = new SimplePool(opts);
+  pools.set(signer.pubkey, pool);
   return pool;
 }
 
@@ -68,7 +124,30 @@ export async function publish(event: Event): Promise<void> {
 
 /** Publish to an explicit relay list (used by the council transport). */
 export async function publishTo(relayUrls: string[], event: Event): Promise<void> {
-  const results = getPool().publish(relayUrls, event, { maxWait: 8000 });
+  const signer = getSigner();
+  let toPublish = event;
+  // NIP-70: the hosted relay accepts only PROTECTED events — marked with a
+  // ["-", ""] tag that is part of the signature (strfry challenges unauthed
+  // writes and requires the authed key to equal the author). If the caller
+  // didn't include the tag, re-sign the event with the current signer.
+  if (!event.tags.some((t) => t[0] === "-")) {
+    if (!signer) throw new Error("sign in to publish");
+    toPublish = await signer.signEvent({
+      kind: event.kind,
+      created_at: event.created_at,
+      tags: [...event.tags, ["-", ""]],
+      content: event.content,
+    });
+  }
+  // The pool is keyed by the AUTHOR: its connections authenticate as this
+  // signer, so the relay's author-match check passes.
+  const results = getPool(signer?.pubkey).publish(relayUrls, toPublish, {
+    maxWait: 8000,
+    onauth: (authTemplate) => {
+      if (!signer) return Promise.reject(new Error("sign in to authenticate with the relay"));
+      return signer.signEvent(normalizeAuthEvent(authTemplate));
+    },
+  });
   const settled = await Promise.allSettled(results);
   const ok = settled.some((r) => r.status === "fulfilled");
   if (!ok) {

@@ -1,14 +1,13 @@
-import { SimplePool, finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
-const sk = generateSecretKey();
-const target = getPublicKey(generateSecretKey());
+import { SimplePool } from "nostr-tools";
 const pool = new SimplePool();
-const got: string[] = [];
-pool.subscribeMany(["wss://nos.lol"], [{ kinds: [30083], "#p": [target] }] as never, {
-  onevent: (e: { id: string }) => { got.push(e.id); },
-});
-await new Promise((r) => setTimeout(r, 2000));
-const ev = finalizeEvent({ kind: 30083, created_at: Math.floor(Date.now() / 1000), tags: [["d", "livetest"], ["p", target]], content: JSON.stringify({ v: 1, op: "probe" }) }, sk);
-await Promise.allSettled(pool.publish(["wss://nos.lol"], ev));
-await new Promise((r) => setTimeout(r, 3000));
-console.log("live delivery on nos.lol:", got.length, "of 1 expected");
+const wire = process.argv[2];
+const all = await pool.querySync(["wss://relay.bitmoot.xyz"], { kinds: [30084], limit: 400 } as never, { maxWait: 5000 });
+const mine = all.filter((e) => (e.tags.find((t) => t[0] === "round")?.[1] ?? "") === wire);
+console.log("round messages:", mine.length);
+const by: Record<string, number> = {};
+for (const e of mine) {
+  const p = JSON.parse(e.content) as { kind?: string; from?: number };
+  by[`${p.kind}:from${p.from}`] = (by[`${p.kind}:from${p.from}`] ?? 0) + 1;
+}
+console.log(JSON.stringify(by));
 process.exit(0);

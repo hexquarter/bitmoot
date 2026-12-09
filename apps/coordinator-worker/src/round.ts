@@ -57,6 +57,8 @@ interface RoundState {
   announces: Record<string, string>;
   signatureHex?: string;
   wireRoundIdsSeen?: string[];
+  /** The last combine failure, if any (surfaced via /status for ops). */
+  combineError?: string;
 }
 
 export class RoundDO implements DurableObject {
@@ -64,6 +66,13 @@ export class RoundDO implements DurableObject {
   private state: DurableObjectState;
   private round: RoundState | null = null;
   private sockets: Set<WebSocket> = new Set();
+  /** Protected publishes awaiting the NIP-42 auth dance, by event id. */
+  private pendingProtected: Map<string, Event> = new Map();
+  private debugCapture: string[] | null = null;
+  /** Diagnostics: how many relay frames/events the DO has processed. */
+  private framesSeen = 0;
+  private eventsSeen = 0;
+  private rejected: Record<string, number> = {};
   private coordinatorSk: Uint8Array;
   private relays: string[];
 
@@ -121,9 +130,10 @@ export class RoundDO implements DurableObject {
       announces: {},
     };
     await this.persist();
+    this.debugCapture = [];
     await this.attach();
     await this.scheduleNextAlarm();
-    return Response.json({ ok: true, ...this.publicState() });
+    return Response.json({ ok: true, debug: this.debugCapture, ...this.publicState() });
   }
 
   private async status(): Promise<Response> {
@@ -145,11 +155,16 @@ export class RoundDO implements DurableObject {
       roundId: round.roundId,
       wireRoundId: round.wireRoundId,
       status: round.status,
+      frames: this.framesSeen,
+      eventsSeen: this.eventsSeen,
+      rejected: this.rejected,
+      sockets: this.sockets.size,
       partials: Object.keys(round.partials).length,
       need: round.need,
       participants: round.participants,
       // API parity with the Node coordinator: `signature` (hex) when signed.
       signature: round.signatureHex,
+      combineError: round.combineError,
     };
   }
 
@@ -163,7 +178,7 @@ export class RoundDO implements DurableObject {
     await Promise.allSettled(this.relays.map((relay) => this.attachOne(relay, round)));
   }
 
-  private async attachOne(relayUrl: string, round: RoundState): Promise<void> {
+  private async attachOne(relayUrl: string, round: RoundState): Promise<{ relay: string; ok: boolean; detail: string }> {
     try {
       // Outbound WebSocket client: fetch with an Upgrade header. The fetch
       // API requires an http(s) URL — ws(s):// is converted.
@@ -182,15 +197,25 @@ export class RoundDO implements DurableObject {
       });
       ws.addEventListener("close", () => this.sockets.delete(ws));
       // Subscribe: live round traffic + the result kind for this API id.
+      if (this.debugCapture) this.debugCapture.push(`attached: ws opened to ${relayUrl}`);
       ws.send(JSON.stringify(["REQ", `watch-${round.roundId.slice(-12)}`, { kinds: [30084] }, { kinds: [30088], "#d": [round.roundId] }]));
-      // Publish the round request to this relay.
-      ws.send(JSON.stringify(["EVENT", this.requestEvent(round)]));
+      // Publish the protected round request to this relay (NIP-70: the relay
+      // challenges, we auth with the coordinator key, then it accepts).
+      const request = this.requestEvent(round);
+      (request as { protected?: boolean }).protected = true;
+      this.pendingProtected.set(request.id, request);
+      console.error(`[round ${round.roundId}] publishing protected request ${request.id.slice(0, 8)} to ${relayUrl}`);
+      ws.send(JSON.stringify(["EVENT", request]));
+      return { relay: relayUrl, ok: true, detail: "ws opened + REQ/EVENT sent" };
     } catch (error) {
-      console.error(`[round ${round.roundId}] relay ${relayUrl}: ${String(error).slice(0, 120)}`);
+      const detail = String(error).slice(0, 200);
+      if (this.debugCapture) this.debugCapture.push(`attach FAILED ${relayUrl}: ${detail}`);
+      return { relay: relayUrl, ok: false, detail };
     }
   }
 
   private onRelayFrame(frame: string, roundId: string): void {
+    this.framesSeen++;
     let command: unknown[];
     try {
       command = JSON.parse(frame);
@@ -199,10 +224,65 @@ export class RoundDO implements DurableObject {
     }
     if (!Array.isArray(command)) return;
     const [type] = command;
+
+    if (type === "AUTH") {
+      console.error(`[round ${roundId}] NIP-42 challenge received — authenticating`);
+      // strfry's NIP-70 flow: a protected event from an unauthed connection
+      // gets a challenge. Sign the auth event with the coordinator's key.
+      const challenge = String(command[1] ?? "");
+      const authEvent = finalizeEvent(
+        {
+          kind: 22242,
+          created_at: Math.floor(Date.now() / 1000),
+          tags: [["relay", this.authRelayUrl(roundId)], ["challenge", challenge]],
+          content: "",
+        },
+        this.coordinatorSk,
+      );
+      for (const ws of this.sockets) {
+        try {
+          ws.send(JSON.stringify(["AUTH", authEvent]));
+        } catch {
+          /* dead socket */
+        }
+      }
+      return;
+    }
+
+    if (type === "OK") {
+      const [, id, ok, reason] = command as [string, string, boolean, string?];
+      const pending = id ? this.pendingProtected.get(id) : undefined;
+      if (!ok && pending && typeof reason === "string" && reason.startsWith("auth-required:")) {
+        console.error(`[round ${roundId}] auth-required for ${id.slice(0, 8)} — retrying after auth`);
+        // The auth event was just sent (the challenge precedes this OK) —
+        // retry the protected publish on this connection.
+        void (async () => {
+          await new Promise((r) => setTimeout(r, 500));
+          for (const ws of this.sockets) {
+            try {
+              ws.send(JSON.stringify(["EVENT", pending]));
+            } catch {
+              /* dead socket */
+            }
+          }
+        })();
+      }
+      return;
+    }
+
     if (type !== "EVENT" || this.round?.roundId !== roundId || this.round.status !== "open") return;
     const event = command[2] as Event | undefined;
     if (!event?.id) return;
+    this.eventsSeen++;
     void this.onEvent(event);
+  }
+
+  /** The WS URL a relay sees us as publishing to (for the auth event's relay tag). */
+  private authRelayUrl(roundId: string): string {
+    void roundId;
+    // The auth event's relay tag should name the relay as WE know it. All
+    // relays in the list are the same deployment identity; use the primary.
+    return this.relays[0] ?? "wss://relay.bitmoot.xyz";
   }
 
   private async onEvent(event: Event): Promise<void> {
@@ -227,18 +307,28 @@ export class RoundDO implements DurableObject {
     }
 
     if (event.kind !== 30084) return;
-    if (!verifyEvent(event)) return;
+    if (!verifyEvent(event)) { this.rejected["sig"] = (this.rejected["sig"] ?? 0) + 1; return; }
     const message: EcdsaRoundMessage | null = eventToRoundMessage(event);
-    if (!message || message.roundId !== round.wireRoundId) return;
+    if (!message) { this.rejected["codec"] = (this.rejected["codec"] ?? 0) + 1; return; }
+    if (message.roundId !== round.wireRoundId) { this.rejected["roundId"] = (this.rejected["roundId"] ?? 0) + 1; return; }
 
     if (message.kind === "announce" && !round.announces[message.from]) {
       round.announces[message.from] = message.R;
+      // Persist EVERY state change: the DO can be evicted mid-round (idle
+      // pressure), and the recreated instance restores from storage — losing
+      // unpersisted announces breaks the combine quorum later.
+      await this.persist();
     }
     if (message.kind === "partial" && !round.partials[message.from]) {
       round.partials[message.from] = message.sigma;
       const enough = Object.keys(round.partials).length >= round.need && Object.keys(round.announces).length >= round.need;
       if (enough) {
-        await this.complete(this.combine(round));
+        try {
+          await this.complete(this.combine(round));
+        } catch (error) {
+          round.combineError = `${String(error).slice(0, 120)} | R={${Object.entries(round.announces).map(([k, v]) => `${k}:${v.slice(0, 20)}`).join(", ")}} | sigma={${Object.entries(round.partials).map(([k, v]) => `${k}:${v.slice(0, 20)}`).join(", ")}}`;
+          await this.persist();
+        }
       } else {
         await this.persist();
       }
@@ -253,6 +343,9 @@ export class RoundDO implements DurableObject {
     if (Object.keys(round.partials).length < round.need || Object.keys(round.announces).length < round.need) {
       throw new Error("combine called before quorum");
     }
+    round.combineError = `inputs: R={` +
+      Object.entries(round.announces).map(([k, v]) => `${k}:${v.slice(0, 16)}`).join(", ") + `} sigma={` +
+      Object.entries(round.partials).map(([k, v]) => `${k}:${v.slice(0, 16)}`).join(", ") + `}`;
     let sigma = 0n;
     for (const value of Object.values(round.partials)) sigma = mod(sigma + BigInt("0x" + value), CURVE_N);
     let sum = secp256k1.ProjectivePoint.ZERO;
@@ -281,11 +374,12 @@ export class RoundDO implements DurableObject {
       {
         kind: 30088,
         created_at: Math.floor(Date.now() / 1000),
-        tags: [["d", round.roundId], ["d", round.wireRoundId]],
+        tags: [["d", round.roundId], ["d", round.wireRoundId], ["-", ""]],
         content: JSON.stringify({ v: 1, roundId: round.roundId, signatureHex: round.signatureHex }),
       },
       this.coordinatorSk,
     );
+    (result as { protected?: boolean }).protected = true;
     for (const ws of this.sockets) {
       try {
         ws.send(JSON.stringify(["EVENT", result]));
@@ -330,14 +424,14 @@ export class RoundDO implements DurableObject {
         round.wireRoundId = `${round.roundId}-s${nextSet.join("")}`;
         round.partials = {};
         round.announces = {};
+        this.rejected = {};
         await this.persist();
-        for (const ws of this.sockets) {
-          try {
-            ws.send(JSON.stringify(["EVENT", this.requestEvent(round)]));
-          } catch {
-            /* dead sockets get cleaned up by their close handlers */
-          }
-        }
+        // REBUILD THE CONNECTIONS: the old sockets may be stale/dead (idle
+        // drops through the proxy chain), and the fresh subscribe replays
+        // nothing (the new wire id has no history) while re-publishing the
+        // rotated request with a clean NIP-42 auth.
+        await this.closeSockets();
+        await this.attach();
       }
     }
     await this.scheduleNextAlarm();
@@ -353,7 +447,7 @@ export class RoundDO implements DurableObject {
         kind: 30083,
         created_at: Math.floor(Date.now() / 1000),
         // d = the WIRE round id (the parties' key); the result carries both.
-        tags: [["d", round.wireRoundId], ...round.councilPubkeys.map((p) => ["p", p])],
+        tags: [["d", round.wireRoundId], ...round.councilPubkeys.map((p) => ["p", p]), ["-", ""]],
         content: JSON.stringify({
           v: 1,
           requestId: round.wireRoundId,

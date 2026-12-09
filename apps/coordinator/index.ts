@@ -35,6 +35,7 @@ import { secp256k1 } from "@noble/curves/secp256k1";
 import { mod } from "@noble/curves/abstract/modular";
 import { CURVE_N, scalarToBytes } from "../web/src/lib/council/shamir.ts";
 import { eventToRoundMessage } from "../web/src/lib/council/ecdsa-round-nostr.ts";
+import { normalizeAuthEvent } from "../web/src/lib/nostr.ts";
 
 const PORT = Number(process.env.COORDINATOR_PORT ?? 8090);
 const RELAYS = (process.env.COORDINATOR_RELAYS ?? "ws://127.0.0.1:7790").split(",").map((s) => s.trim());
@@ -55,7 +56,11 @@ function loadKey(): Uint8Array {
   return key;
 }
 
-const pool = new SimplePool();
+const pool = new SimplePool({
+  // NIP-42: the hosted relay gates writes behind auth (protected events).
+  // The coordinator authenticates with ITS OWN identity key.
+  automaticallyAuth: () => (authTemplate) => Promise.resolve(finalizeEvent(normalizeAuthEvent(authTemplate), coordinatorSk)),
+});
 const coordinatorSk = loadKey();
 const coordinatorPk = secp256k1.getPublicKey(coordinatorSk, true);
 
@@ -93,6 +98,22 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return body;
 }
 
+/** NIP-70: the hosted relay only accepts protected events. The flag is
+ *  added after signing (deliberately not part of the id hash). */
+function markProtected(event: Event): Event {
+  (event as { protected?: boolean }).protected = true;
+  return event;
+}
+
+/** Publish with the NIP-42 auth retry (sign auth event with our key). */
+async function publishProtected(event: Event): Promise<void> {
+  markProtected(event);
+  const results = pool.publish(RELAYS, event, {
+    onauth: (authTemplate) => Promise.resolve(finalizeEvent(normalizeAuthEvent(authTemplate), coordinatorSk)),
+  });
+  await Promise.allSettled(results);
+}
+
 function roundRequestEvent(round: Round, participants: number[], councilPubkeys: string[], op?: string) {
   return finalizeEvent(
     {
@@ -102,6 +123,7 @@ function roundRequestEvent(round: Round, participants: number[], councilPubkeys:
       tags: [
         ["d", round.wireRoundId],
         ...councilPubkeys.map((p) => ["p", p]),
+        ["-", ""],
       ],
       content: JSON.stringify({
         v: 1,
@@ -147,7 +169,7 @@ async function openRound(body: {
   };
   rounds.set(roundId, round);
   roundBodies.set(roundId, { op: body.op, councilPubkeys: body.councilPubkeys });
-  await Promise.allSettled(pool.publish(RELAYS, roundRequestEvent(round, round.participants, body.councilPubkeys, body.op)));
+  await publishProtected(roundRequestEvent(round, round.participants, body.councilPubkeys, body.op));
   watchRound(round);
   return round;
 }
@@ -158,68 +180,74 @@ function watchRound(round: Round): void {
   // NOTE: no "#d" filter on 30084 — the wire round id CHANGES on every
   // subset rotation, and a stale filter would hide the new rounds' partials
   // forever. Subscribe to all round traffic; filter in code.
-  const sub = pool.subscribeMany(
-    RELAYS,
-    [
-      { kinds: [30084] },
-      { kinds: [30088], "#d": [round.roundId] },
-    ] as never,
-    {
-      onevent: (event: Event) => {
-        void (async () => {
-          try {
-            if (event.kind === 30088) {
-              // Another combiner finished first — adopt its signature ONLY
-              // after verification (a stale/foreign result must never pass).
-              const content = JSON.parse(event.content) as { signatureHex: string };
-              if (round.status === "open") {
-                const candidate = hexToBytes(content.signatureHex);
-                if (secp256k1.verify(candidate, round.digest, round.identityPubkey, { prehash: false })) {
-                  round.signature = candidate;
-                  round.status = "signed";
-                  sub.close();
-                }
-              }
-              return;
+  // Single-object filters (see the listener note in nostr-transport.ts —
+  // array filters produce a nested-array wire frame that strict relays
+  // like strfry reject). Two subs: round messages + the result kind.
+  const handleWatchEvent = (event: Event) => {
+    void (async () => {
+      try {
+        if (event.kind === 30088) {
+          // Another combiner finished first — adopt its signature ONLY
+          // after verification (a stale/foreign result must never pass).
+          const content = JSON.parse(event.content) as { signatureHex: string };
+          if (round.status === "open") {
+            const candidate = hexToBytes(content.signatureHex);
+            if (secp256k1.verify(candidate, round.digest, round.identityPubkey, { prehash: false })) {
+              round.signature = candidate;
+              round.status = "signed";
+              sub1.close();
+              sub2.close();
             }
-            if (round.status !== "open") return;
-            const message = eventToRoundMessage(event);
-            if (process.env.COORDINATOR_TRACE) {
-              const roundNow = message ? message.roundId?.slice(-12) : "unparsed";
-              console.error(`[coordinator] got 30084: parsed=${message ? message.kind : "no"} round=${roundNow ?? "?"} want=${round.wireRoundId.slice(-12)}`);
-            }
-            if (!message || message.roundId !== round.wireRoundId) return;
-            if (message.kind === "announce") round.announces.set(message.from, hexToBytes(message.R));
-            if (message.kind === "partial") {
-              round.partials.set(message.from, message.sigma);
-              if (round.partials.size >= round.need && round.announces.size >= round.need) {
-                round.status = "signed";
-                const signature = combine(round);
-                round.signature = signature;
-                sub.close();
-                const result = finalizeEvent(
-                  {
-                    kind: 30088,
-                    created_at: Math.floor(Date.now() / 1000),
-                    tags: [["d", round.roundId], ["d", round.wireRoundId]],
-                    content: JSON.stringify({
-                      v: 1,
-                      roundId: round.roundId,
-                      signatureHex: Buffer.from(signature).toString("hex"),
-                    }),
-                  },
-                  coordinatorSk,
-                );
-                await Promise.allSettled(pool.publish(RELAYS, result));
-                console.error(`[coordinator] round ${round.roundId} signed (${round.partials.size} partials)`);
-              }
-            }
-          } catch (error) {
-            console.error("[coordinator] round message error:", String(error).slice(0, 200));
           }
-        })();
-      },
-    },
+          return;
+        }
+        if (round.status !== "open") return;
+        const message = eventToRoundMessage(event);
+        if (process.env.COORDINATOR_TRACE) {
+          const roundNow = message ? message.roundId?.slice(-12) : "unparsed";
+          console.error(`[coordinator] got 30084: parsed=${message ? message.kind : "no"} round=${roundNow ?? "?"} want=${round.wireRoundId.slice(-12)}`);
+        }
+        if (!message || message.roundId !== round.wireRoundId) return;
+        if (message.kind === "announce") round.announces.set(message.from, hexToBytes(message.R));
+        if (message.kind === "partial") {
+          round.partials.set(message.from, message.sigma);
+          if (round.partials.size >= round.need && round.announces.size >= round.need) {
+            round.status = "signed";
+            const signature = combine(round);
+            round.signature = signature;
+            sub1.close();
+            sub2.close();
+            const result = finalizeEvent(
+              {
+                kind: 30088,
+                created_at: Math.floor(Date.now() / 1000),
+                tags: [["d", round.roundId], ["d", round.wireRoundId], ["-", ""]],
+                content: JSON.stringify({
+                  v: 1,
+                  roundId: round.roundId,
+                  signatureHex: Buffer.from(signature).toString("hex"),
+                }),
+              },
+              coordinatorSk,
+            );
+            await publishProtected(result);
+            console.error(`[coordinator] round ${round.roundId} signed (${round.partials.size} partials)`);
+          }
+        }
+      } catch (error) {
+        console.error("[coordinator] round message error:", String(error).slice(0, 200));
+      }
+    })();
+  };
+  const sub1 = pool.subscribeMany(
+    RELAYS,
+    { kinds: [30084] } as never,
+    { onevent: handleWatchEvent },
+  );
+  const sub2 = pool.subscribeMany(
+    RELAYS,
+    { kinds: [30088], "#d": [round.roundId] } as never,
+    { onevent: handleWatchEvent },
   );
   // Rotate the participant subset while the round is open: a member of the
   // current subset that never answered gets replaced by the next in line.
@@ -248,9 +276,7 @@ function watchRound(round: Round): void {
         round.wireRoundId = `${round.roundId}-s${nextSet.join("")}`;
         round.partials.clear();
         round.announces.clear();
-        await Promise.allSettled(
-          pool.publish(RELAYS, roundRequestEvent(round, nextSet, body.councilPubkeys, body.op)),
-        );
+        await publishProtected(roundRequestEvent(round, nextSet, body.councilPubkeys, body.op));
       }
     })();
   }, 20_000);

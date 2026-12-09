@@ -73,7 +73,17 @@ export function roundMessageToEvent(
   return signer.signEvent({
     kind: Kind.CouncilResponse,
     created_at: Math.floor(Date.now() / 1000),
-    tags: [["e", message.roundId], ["d", message.roundId]],
+    // NOTE: no `e` tag — strfry validates `e` values as 64-hex event ids and
+    // rejects round ids ("unexpected size for fixed-size tag"). Kind 30084 is
+    // PARAMETERIZED-REPLACEABLE (NIP-33): all round messages once shared one
+    // `d` tag, so every new message REPLACED the previous one on strict
+    // relays (the DO/late-joiners lost announces and MtA traffic). Each
+    // message now gets a UNIQUE d tag and a `round` tag for round-scoped
+    // addressing (queries use `#round`).
+    tags: [
+      ["d", `${message.roundId}:${message.from}:${message.kind}:${Date.now()}`],
+      ["round", message.roundId],
+    ],
     content: JSON.stringify({ v: 1, ...message }),
   });
 }
@@ -81,7 +91,10 @@ export function roundMessageToEvent(
 export function eventToRoundMessage(event: Event): EcdsaRoundMessage | null {
   try {
     const parsed = JSON.parse(event.content) as { v: number } & EcdsaRoundMessage;
-    if (parsed.v !== 1 || !parsed.kind || parsed.roundId !== event.tags.find((t) => t[0] === "d")?.[1]) {
+    // The d tag is `${roundId}:${from}:${kind}:${ts}` (NIP-33 replacement
+    // protection) — the message's roundId is its first segment.
+    const dTag = event.tags.find((t) => t[0] === "d")?.[1] ?? "";
+    if (parsed.v !== 1 || !parsed.kind || !dTag.startsWith(`${parsed.roundId}:`)) {
       return null;
     }
     return parsed;
@@ -222,9 +235,12 @@ async function runOneRound(
   const announces = new Map<number, { R: string; pk: string }>();
   const seen = new Set<string>();
   const deadline = Math.min(expiresAt, Date.now() + 45_000);
+  // strfry does not index custom tag names ("#round" queries return nothing)
+  // — collect by authors (the council's pubkeys) and filter by roundId in
+  // code (the parser handles it).
   while (Date.now() < deadline) {
     const events = await query(
-      { kinds: [Kind.CouncilResponse], "#d": [roundTag] },
+      { kinds: [Kind.CouncilResponse], authors: params.councilPubkeys },
       3_000,
       relayUrls,
     );

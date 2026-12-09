@@ -344,9 +344,13 @@ export class ThresholdEcdsaParty {
   /** Test/debug access: the party's private pieces for a round. */
   debugState(roundId: string): {
     k: bigint; u: bigint; z: bigint; c?: bigint; ownW?: bigint; ownP?: bigint;
+    r?: bigint; points: Record<number, string>;
   } {
     const round = this.round(roundId);
-    return { k: round.k, u: round.u, z: round.z, c: round.c, ownW: round.ownW, ownP: round.ownP };
+    return {
+      k: round.k, u: round.u, z: round.z, c: round.c, ownW: round.ownW, ownP: round.ownP,
+      r: round.r, points: Object.fromEntries([...round.points.entries()].map(([f, p]) => [f, hexOf(p).slice(0, 20)])),
+    };
   }
 }
 
