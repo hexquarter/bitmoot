@@ -95,6 +95,8 @@ export function Index() {
                 <a key={href} className="border-b border-rule py-3.5 text-ink-mid last:border-b-0 hover:text-ink-hi" href={href}>{text}</a>
               ))}
               <Link className="border-b border-rule py-3.5 text-ink-mid hover:text-ink-hi" to="/docs">Docs</Link>
+              <Link className="border-b border-rule py-3.5 text-ink-mid hover:text-ink-hi" to="/legal/privacy">Privacy policy</Link>
+              <Link className="border-b border-rule py-3.5 text-ink-mid hover:text-ink-hi" to="/legal/terms">Terms of service</Link>
               <Link className="py-3.5 text-sats" to="/auth">REGISTER YOUR DAO ↗</Link>
             </nav>
           </div>
@@ -424,7 +426,6 @@ export function Index() {
       <footer className={`flex justify-between px-[clamp(20px,5vw,72px)] py-[22px] ${labelMuted} max-[800px]:flex-wrap max-[800px]:gap-3`}>
         <span>BITMOOT / 2026 · HEXQUARTER EURL</span>
         <span className="flex gap-5 max-[800px]:w-full">
-          <Link className="hover:text-ink-hi" to="/legal">LEGAL NOTICE</Link>
           <Link className="hover:text-ink-hi" to="/legal/privacy">PRIVACY</Link>
           <Link className="hover:text-ink-hi" to="/legal/terms">TERMS</Link>
         </span>

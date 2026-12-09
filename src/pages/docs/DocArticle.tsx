@@ -92,7 +92,6 @@ export function DocArticle() {
         {/* prev / next */}
         <footer className="mt-16 grid gap-3 border-t border-rule pt-8 sm:grid-cols-2">
           <div className="flex flex-wrap gap-x-6 gap-y-2">
-            <Link className={`${"font-mono text-xs uppercase tracking-[.12em]"} text-ink-low hover:text-ink-hi`} to="/legal">Legal notice</Link>
             <Link className="font-mono text-xs uppercase tracking-[.12em] text-ink-low hover:text-ink-hi" to="/legal/privacy">Privacy</Link>
             <Link className="font-mono text-xs uppercase tracking-[.12em] text-ink-low hover:text-ink-hi" to="/legal/terms">Terms</Link>
           </div>

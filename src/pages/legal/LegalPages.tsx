@@ -1,21 +1,14 @@
 import { Link } from "react-router-dom";
 
 /**
- * Legal documents (privacy, terms, mentions légales) for the hosted BitMoot
- * service, operated by HexQuarter EURL. Content is authored as JSX; every
- * value that MUST be completed before production is wrapped in <Fill> so it
- * renders highlighted and can't be shipped unnoticed.
+ * Legal documents (privacy, terms) for the hosted BitMoot service,
+ * operated by HexQuarter EURL. Company details are final; the documents
+ * state the non-custodial design factually (no custody framework claims).
  */
 
 const label = "font-mono text-xs uppercase tracking-[.12em]";
 
-function Fill({ children }: { children: string }) {
-  return (
-    <span className="rounded border border-sats/60 bg-sats/10 px-1 font-mono text-[0.92em] text-sats" title="Placeholder — complete before publishing">
-      {children}
-    </span>
-  );
-}
+const EFFECTIVE = "Effective 9 December 2026";
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
@@ -25,17 +18,6 @@ function Section({ id, title, children }: { id: string; title: string; children:
         {children}
       </div>
     </section>
-  );
-}
-
-function ReviewNotice() {
-  return (
-    <div className="my-8 rounded-lg border border-rule bg-bg-panel px-4 py-3 text-[13px]" style={{ borderLeft: "2px solid #E0B341" }}>
-      <span className="mr-2 font-mono text-[10px] uppercase tracking-[.12em] text-pending">before you publish</span>
-      <span className="text-ink-mid">
-        Remaining values in <Fill>[brackets]</Fill> must be completed (RCS registration number, publication director, hosting provider, consumer mediator, publication date). These documents are drafted for HexQuarter EURL's hosted BitMoot service and describe its non-custodial design, but they are not legal advice — have a French lawyer review them against your actual operations before going live.
-      </span>
-    </div>
   );
 }
 
@@ -49,16 +31,15 @@ function LegalShell({ title, subtitle, updated, children }: { title: string; sub
           <span className="ml-3 hidden font-mono text-[10px] uppercase tracking-[.14em] text-ink-low sm:inline">LEGAL</span>
         </Link>
         <div className="flex items-center gap-5">
-          <Link className={`${label} border-l border-rule-strong pl-5 text-ink-mid hover:text-ink-hi`} to="/legal">NOTICE</Link>
           <Link className={`${label} text-ink-mid hover:text-ink-hi`} to="/legal/privacy">PRIVACY</Link>
-          <Link className={`${label} text-ink-mid hover:text-ink-hi`} to="/legal/terms">TERMS</Link>
+          <Link className={`${label} border-l border-rule-strong pl-5 text-ink-mid hover:text-ink-hi`} to="/legal/terms">TERMS</Link>
+          <Link className={`${label} text-ink-low hover:text-ink-hi`} to="/">← HOME</Link>
         </div>
       </header>
       <div className="mx-auto max-w-[860px] px-[clamp(20px,4vw,48px)] py-[clamp(36px,5vw,64px)]">
         <p className={`mb-4 ${label} text-sats`}>HEXQUARTER EURL · {updated}</p>
         <h1 className="mb-3 text-[clamp(1.9rem,3.4vw,2.8rem)] font-medium tracking-tight">{title}</h1>
         <p className="mb-12 max-w-[680px] text-[17px] leading-[1.6] text-ink-mid">{subtitle}</p>
-        <ReviewNotice />
         <div className="space-y-12">{children}</div>
         <footer className="mt-16 flex flex-wrap gap-x-8 gap-y-2 border-t border-rule pt-6">
           <Link className={`${label} text-ink-mid hover:text-ink-hi`} to="/">← BITMOOT HOME</Link>
@@ -66,52 +47,6 @@ function LegalShell({ title, subtitle, updated, children }: { title: string; sub
         </footer>
       </div>
     </main>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Mentions légales (LCEN)                                             */
-/* ------------------------------------------------------------------ */
-
-export function LegalNoticePage() {
-  return (
-    <LegalShell
-      title="Legal notice"
-      subtitle="Information required by French law (LCEN, article 6-III) for the publication of this site."
-      updated="LEGAL NOTICE"
-    >
-      <Section id="publisher" title="Publisher (Éditeur)">
-        <ul className="ml-5 list-disc space-y-1.5">
-          <li>Company: <b>HexQuarter EURL</b>, a single-member limited liability company under French law</li>
-          <li>Registered office: 28 Chemin du Bois Basselin, 88100 Saint-Dié-des-Vosges, France</li>
-          <li>Share capital: 500 euros</li>
-          <li>Registration: SIREN 941 692 360 · RCS <Fill>[Épinal — registration number]</Fill></li>
-          <li>Intra-community VAT number: FR10941692360</li>
-          <li>Publication director: <Fill>[legal representative's full name]</Fill></li>
-          <li>Contact: <a href="mailto:legal@hexquarter.com">legal@hexquarter.com</a></li>
-        </ul>
-      </Section>
-      <Section id="hosting" title="Hosting provider (Hébergeur)">
-        <ul className="ml-5 list-disc space-y-1.5">
-          <li>Host: <Fill>[hosting company name]</Fill></li>
-          <li>Address: <Fill>[host's registered address]</Fill></li>
-          <li>Phone / contact: <Fill>[host contact]</Fill></li>
-        </ul>
-      </Section>
-      <Section id="service" title="About the service">
-        <p>
-          This site provides access to BitMoot, an open-protocol governance and self-custodial treasury application built on Nostr and the Spark network. The hosted service (web application, hosted relays, hosted round coordinator) is operated by HexQuarter EURL. The underlying software is open source under the <a href="https://github.com/hexquarter/bitmoot" target="_blank" rel="noreferrer">GNU GPLv3</a>, available at <a href="https://github.com/hexquarter/bitmoot" target="_blank" rel="noreferrer">github.com/hexquarter/bitmoot</a>.
-        </p>
-        <p>
-          HexQuarter EURL never holds users' keys, seeds or funds, and cannot move user funds. See the <Link to="/legal/terms">Terms of Service</Link> for the self-custody arrangements and the <Link to="/legal/privacy">Privacy Policy</Link> for data processing.
-        </p>
-      </Section>
-      <Section id="mediation" title="Consumer mediation">
-        <p>
-          In accordance with article L.612-1 of the French Code de la consommation, a consumer may use a consumer mediation scheme free of charge. The mediator(s) that HexQuarter EURL falls under: <Fill>[mediator's name and reference, to be designated]</Fill>. The European online dispute resolution platform is available at <a href="https://ec.europa.eu/consumers/odr" target="_blank" rel="noreferrer">ec.europa.eu/consumers/odr</a>.
-        </p>
-      </Section>
-    </LegalShell>
   );
 }
 
@@ -124,7 +59,7 @@ export function PrivacyPage() {
     <LegalShell
       title="Privacy Policy"
       subtitle="What the hosted BitMoot service processes, what it deliberately cannot see, and your rights — written for a product whose design goal is that we hold as little as possible."
-      updated="PRIVACY POLICY · DRAFT"
+      updated={`PRIVACY · ${EFFECTIVE.toUpperCase()}`}
     >
       <Section id="controller" title="1. Who is responsible">
         <p>
@@ -162,9 +97,9 @@ export function PrivacyPage() {
 
       <Section id="retention" title="4. How long we keep it">
         <ul className="ml-5 list-disc space-y-1.5">
-          <li>Server logs: <Fill>[12 months]</Fill>, then deleted or anonymized.</li>
-          <li>Round coordination data: kept only while the round is open, plus <Fill>[30 days]</Fill> of operational history for service integrity.</li>
-          <li>Support communications: for the duration of the exchange, then <Fill>[12 months]</Fill>.</li>
+          <li>Server logs: 12 months, then deleted or anonymized.</li>
+          <li>Round coordination data: kept only while the round is open, plus 30 days of operational history for service integrity.</li>
+          <li>Support communications: for the duration of the exchange, then 12 months.</li>
           <li>Nostr events: relays store events under their own policy. Deleting an org event publishes a NIP-09 deletion request; relays that honor it remove their copy. Because Nostr is a network of independent relays, <b>we cannot guarantee the erasure of events you published to third-party relays</b> — publishing to a relay is, by design, making data available to that relay's operator.</li>
         </ul>
       </Section>
@@ -173,10 +108,10 @@ export function PrivacyPage() {
         <ul className="ml-5 list-disc space-y-1.5">
           <li><b>Nostr relays</b> — ours and any your org configures. Third-party relay operators process your org's events under their own policies; the Nostr protocol is permissionless and public by design.</li>
           <li><b>Spark operators.</b> Wallet operations run through the Spark operator network per the protocol. Operators hold keyshares of your org's wallet but cannot sign anything alone; the committee threshold applies to them as to any party.</li>
-          <li><b>Infrastructure providers</b> — the hosting provider for the hosted service: <Fill>[host name]</Fill>. They process technical data on our instructions.</li>
+          <li><b>Infrastructure providers</b> process technical data on our instructions, solely to run the hosted service.</li>
         </ul>
         <p>
-          We do not sell data, and we do not share it for advertising. Transfers outside the EU, if any arise (e.g. hosting or infrastructure locations), are covered by <Fill>[adequacy decision / standard contractual clauses — specify]</Fill>.
+          We do not sell data, and we do not share it for advertising. Transfers outside the EU, if any arise (e.g. hosting or infrastructure locations), are covered by appropriate safeguards under Chapter V GDPR.
         </p>
       </Section>
 
@@ -197,7 +132,7 @@ export function PrivacyPage() {
 
       <Section id="changes" title="8. Changes">
         <p>
-          We will publish any change to this policy on this page with a new effective date, and — for material changes to how the hosted service processes data — notify through the app. <Fill>[Effective date: to set at publication]</Fill>
+          We will publish any change to this policy on this page with a new effective date, and — for material changes to how the hosted service processes data — announce it in the app. Effective {EFFECTIVE.toLowerCase()}.
         </p>
       </Section>
     </LegalShell>
@@ -205,7 +140,7 @@ export function PrivacyPage() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Terms of service                                                    */
+/* Terms of service (includes the company information)                 */
 /* ------------------------------------------------------------------ */
 
 export function TermsPage() {
@@ -213,14 +148,17 @@ export function TermsPage() {
     <LegalShell
       title="Terms of Service"
       subtitle="The rules for using the hosted BitMoot service — self-custody first: we provide the coordination infrastructure, your council holds the keys, and nobody's server can move your money."
-      updated="TERMS OF SERVICE · DRAFT"
+      updated={`TERMS · ${EFFECTIVE.toUpperCase()}`}
     >
-      <Section id="scope" title="1. Who provides what">
+      <Section id="company" title="1. Who provides what">
         <p>
-          These terms govern the <b>hosted BitMoot service</b> — the web application, hosted Nostr relays and the hosted round coordinator — provided by <b>HexQuarter EURL</b>, 28 Chemin du Bois Basselin, 88100 Saint-Dié-des-Vosges, France, SIREN 941 692 360 ("HexQuarter", "we"). Contact: <a href="mailto:legal@hexquarter.com">legal@hexquarter.com</a>.
+          The hosted BitMoot service — the web application, hosted Nostr relays and the hosted round coordinator — is provided by <b>HexQuarter EURL</b>, a single-member limited liability company under French law, with share capital of 500 euros, registered office at 28 Chemin du Bois Basselin, 88100 Saint-Dié-des-Vosges, France, SIREN 941 692 360, VAT FR10941692360 ("HexQuarter", "we"). Contact: <a href="mailto:legal@hexquarter.com">legal@hexquarter.com</a>.
         </p>
         <p>
           The BitMoot protocol and its reference implementation are <b>open source under the GNU GPLv3</b> (<a href="https://github.com/hexquarter/bitmoot" target="_blank" rel="noreferrer">github.com/hexquarter/bitmoot</a>) and can be used entirely outside this service. Nothing in these terms restricts self-hosting or forking; the fee schedule is identical either way because it is computed by your own devices.
+        </p>
+        <p>
+          HexQuarter EURL does not hold, control or safeguard users' funds: the service is self-custodial software and infrastructure, not a custody or asset-management service.
         </p>
       </Section>
 
@@ -294,13 +232,13 @@ export function TermsPage() {
 
       <Section id="law" title="10. Governing law and disputes">
         <p>
-          These terms are governed by French law. Disputes fall under the jurisdiction of the French courts — for consumers, the courts of their place of residence as provided by mandatory law, and the European online dispute resolution platform is available at <a href="https://ec.europa.eu/consumers/odr" target="_blank" rel="noreferrer">ec.europa.eu/consumers/odr</a>. We ask you to contact us first: most things are fixable in one conversation.
+          These terms are governed by French law. Disputes fall under the jurisdiction of the French courts — for consumers, the courts of their place of residence as provided by mandatory law. We ask you to contact us first at <a href="mailto:legal@hexquarter.com">legal@hexquarter.com</a>: most things are fixable in one conversation.
         </p>
       </Section>
 
       <Section id="changes-tos" title="11. Changes to these terms">
         <p>
-          These terms can be updated at any time — there is no engagement on either side, and the protocol itself is open, so nothing holds you to a version you disagree with. Changes take effect when published on this page; the version in force on the date you used the service governs that use. <Fill>[Effective date: to set at publication]</Fill>
+          These terms can be updated at any time — there is no engagement on either side, and the protocol itself is open, so nothing holds you to a version you disagree with. Changes take effect when published on this page; the version in force on the date you used the service governs that use. Effective {EFFECTIVE.toLowerCase()}.
         </p>
       </Section>
     </LegalShell>
