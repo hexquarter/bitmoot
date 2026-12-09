@@ -30,3 +30,7 @@ dist-ssr
 .council-e2e-db/
 .debug-council-db/
 .coordinator-key
+
+# Cloudflare local dev state + secrets
+apps/coordinator-worker/.dev.vars
+apps/coordinator-worker/.wrangler/
