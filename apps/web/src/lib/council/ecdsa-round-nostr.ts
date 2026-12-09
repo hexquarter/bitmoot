@@ -244,6 +244,10 @@ async function runOneRound(
       3_000,
       relayUrls,
     );
+    // Ascending + announces-first: a party's mta1/mta3 handlers reference the
+    // sender's announce, so replays must be fed in protocol order.
+    const kindRank = (e: Event): number => (eventToRoundMessage(e)?.kind === "announce" ? 0 : 1);
+    events.sort((a, b) => a.created_at - b.created_at || kindRank(a) - kindRank(b));
     for (const event of events) {
       if (seen.has(event.id)) continue;
       seen.add(event.id);

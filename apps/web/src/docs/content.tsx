@@ -730,6 +730,7 @@ const PAGES: DocPage[] = [
               </thead>
               <tbody>
                 <tr><td>Dev relay</td><td className="font-mono">npx tsx scripts/dev-relay.ts</td><td>:7790 (RELAY_PORT, RELAY_TRACE)</td></tr>
+                <tr><td>Relay (strfry, production)</td><td className="font-mono">infra/relay-strfry · docker compose up -d</td><td>strfry 1.1.3 behind Caddy TLS, NIP-42 write policy (map in runbooks §9)</td></tr>
                 <tr><td>Coordinator (Node, dev)</td><td className="font-mono">yarn coordinator</td><td>:8090 (COORDINATOR_RELAYS, COORDINATOR_KEY)</td></tr>
                 <tr><td>Coordinator (hosted)</td><td className="font-mono">apps/coordinator-worker · wrangler deploy</td><td>Cloudflare Worker, one Durable Object per round (COORDINATOR_KEY secret)</td></tr>
                 <tr><td>App</td><td className="font-mono">npm run dev</td><td>Vite dev server; VITE_COORDINATOR_URL</td></tr>
@@ -747,7 +748,8 @@ const PAGES: DocPage[] = [
         title: "Verify everything yourself",
         body: (
           <>
-            <Code>{`# the threshold protocol, offline (10 checks)
+            <Code>{`# the threshold protocol, offline (12 checks, incl. reversed
+# + shuffled delivery-order chaos)
 npx tsx scripts/threshold-ecdsa-test.ts
 
 # the coordinator, live (positive + negative)

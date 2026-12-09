@@ -175,17 +175,46 @@ is enforceable, and what matters):
 4. **Abuse bounds** — per-key rate limits, event size caps (~64 KB covers
    the largest mta2 payloads), connection limits.
 
+**Deployed state (December 2026):** phases 0–3 and the "later" phase are
+live. The current map:
+
+- **Origin**: strfry **1.1.3** (pinned tag) on the relay VPS, deployed from
+  `infra/relay-strfry/` (Docker Compose at `/opt/relay`). strfry binds
+  `0.0.0.0` inside the container with a **loopback-only host port mapping** —
+  it is never exposed directly.
+- **Edge**: Caddy terminates TLS for `relay.bitmoot.xyz` (`tls internal`) and
+  proxies to `strfry:7777`; the zone is Cloudflare-proxied with **Full**
+  mode, so the Caddy internal cert pairs with it.
+- **Policy**: a strfry write-policy plugin enforces the four boundary layers
+  below. strfry hot-reloads config + plugins on mtime change, so policy
+  edits need no restart.
+- **Coordinator**: deployed as a Cloudflare Worker with one Durable Object
+  per round (`apps/coordinator-worker/`), authenticated with its own key
+  over the hosted relay.
+
+**strfry quirks worth remembering** (they cost time; don't rediscover them):
+
+- Array-form `REQ` filters are rejected — the app sends the bare
+  multi-filter form.
+- `e` tags are validated as 64-hex — never tag events with round ids.
+- Kind 30084 is NIP-33 parameterized-replaceable — every event needs a
+  unique `d` tag or it replaces the last one.
+- Custom tag names (`#round`) are not indexed — replay queries filter by
+  `authors` instead.
+- NIP-42 auth events must carry the relay URL **without a trailing slash**;
+  nostr-tools' default form (with slash) is rejected.
+
 **Deployment map, in phases:**
 
 | Phase | What | Notes |
 | --- | --- | --- |
-| 0 (hours) | One **strfry** at the origin; `relay.bitmoot.xyz` → VPS | strfry is battle-tested, LMDB-durable, accepts custom kinds, and ships `sync` + `router` for horizontal scale. The TS relay can serve as the policy ingress. |
-| 0 (policy) | The four boundary layers above | Enforce in strfry's write-policy hook or in a policy layer in front. |
-| 0 (edge) | **Cloudflare proxy** in front | TLS automatic, origin IP hidden, DDoS absorbed; plain WebSocket proxying. |
-| 1 (week 1) | App NIP-42 wiring + defaults | `automaticallyAuth` in the app's pool; default relay list `[wss://relay.bitmoot.xyz, 2 public backups]`; e2e suites pointed at the hosted relay. |
+| 0 (hours) ✅ | One **strfry** at the origin; `relay.bitmoot.xyz` → VPS | strfry is battle-tested, LMDB-durable, accepts custom kinds, and ships `sync` + `router` for horizontal scale. |
+| 0 (policy) ✅ | The four boundary layers above | Enforced in strfry's write-policy hook. |
+| 0 (edge) ✅ | **Cloudflare proxy** in front | TLS automatic, origin IP hidden, DDoS absorbed; Caddy at the origin with `tls internal` + Full mode. |
+| 1 (week 1) ✅ | App NIP-42 wiring + defaults | `automaticallyAuth` in the app's pool; default relay list `[wss://relay.bitmoot.xyz, 2 public backups]`; e2e suites pointed at the hosted relay. |
 | 2 (scale) | Second strfry in another region | `strfry sync` (or `router` fan-out) + DNS health-check failover at the edge. |
-| 3 (ops) | LMDB snapshots + offsite rsync | Org history is the product — backed up like a database, not a cache. NIP-11 uptime check + disk alarms. |
-| later | Coordinator as a Cloudflare Worker (DO per round) | Same platform as the edge; the hosted stack becomes one account. |
+| 3 (ops) ✅ | LMDB snapshots + offsite rsync | Org history is the product — backed up like a database, not a cache. NIP-11 uptime check + disk alarms. |
+| later ✅ | Coordinator as a Cloudflare Worker (DO per round) | Done: `bitmoot-coordinator` on Workers, one DO per round, own NIP-42 key. |
 
 **Invariant:** the relay is never trusted for integrity — every member
 device verifies signatures independently — so a relay outage or compromise

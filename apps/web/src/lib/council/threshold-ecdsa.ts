@@ -145,6 +145,10 @@ interface PartyRound {
   weightsSent?: boolean;
   mta3Sent?: boolean;
   partialSent?: boolean;
+  /** Announce-dependent messages (mta1/mta3) that arrived before the
+   *  sender's announce — relays with concurrent ingestors deliver out of
+   *  order. Drained when the announce lands. */
+  pending: EcdsaRoundMessage[];
 }
 
 export class ThresholdEcdsaParty {
@@ -204,6 +208,7 @@ export class ThresholdEcdsaParty {
       ownMasksP: new Map(),
       respondedW: new Set(),
       respondedP: new Set(),
+      pending: [],
     };
     this.rounds.set(roundId, round);
     const ownR = secp256k1.getPublicKey(scalarToBytes(k), true);
@@ -235,20 +240,44 @@ export class ThresholdEcdsaParty {
         round.R = sum.toRawBytes(true);
         round.r = mod(sum.x, CURVE_N);
         if (round.r === 0n) throw new Error("Threshold ECDSA: r = 0 — retry the round");
-        return [];
+        // Drain the announce-dependent queue (in arrival order). A drained
+        // message whose sender's announce is STILL missing re-queues and
+        // waits for the next announce.
+        const drained: EcdsaRoundMessage[] = [];
+        if (round.pending.length > 0) {
+          const queued = round.pending.splice(0);
+          for (const queuedMessage of queued) {
+            for (const response of this.handle(queuedMessage)) drained.push(response);
+          }
+        }
+        // The mta4 set may have completed while r was still missing — try the
+        // partial now (emitPartial no-ops unless everything is in hand).
+        for (const response of this.emitPartial(message.roundId)) drained.push(response);
+        return drained;
       }
       case "mta1": {
         if (message.from === this.index) return [];
         if (round.respondedW.has(message.from)) return []; // already answered this sender
         const senderPk = round.keys.get(message.from);
-        if (!senderPk) return []; // the announce is still in flight — the replay/retry covers it
+        if (!senderPk) {
+          // The sender's announce hasn't landed yet — relays with concurrent
+          // ingestors deliver out of order. QUEUE and drain on the announce
+          // (dropping here would permanently lose this MtA cross-term).
+          round.pending.push(message);
+          return [];
+        }
         // ρ below N − product-bound: the plaintext never wraps the modulus.
         const rho = randomBelowBound(senderPk.n - PRODUCT_BOUND);
         const masked = paillierMask(senderPk, bigFromHex(message.enc), round.u, rho);
         // The responder owns −ρ: it must leave its own share short by exactly ρ.
         round.ownMasksW.set(message.from, rho);
         round.respondedW.add(message.from);
-        return [{ roundId: message.roundId, from: this.index, to: message.from, kind: "mta2", enc: bigToHex(masked) }];
+        // This was possibly the LAST outstanding mta1 response — the w-stage
+        // may now be complete on the sending side too.
+        return [
+          { roundId: message.roundId, from: this.index, to: message.from, kind: "mta2", enc: bigToHex(masked) },
+          ...this.tryPublishWeights(message.roundId),
+        ];
       }
       case "mta2": {
         if (process.env.ECDSA_DEBUG) {
@@ -260,44 +289,36 @@ export class ThresholdEcdsaParty {
           console.log(`[party ${this.index}] mta2 collected: ${round.mta2.size}/${this.participants.length - 1}`);
         }
         if (round.mta2.size < this.participants.length - 1) return [];
-        // wᵢ = kᵢuᵢ + Σⱼ≠ᵢ (kᵢuⱼ + ρᵢⱼ) − Σ masks used while responding
-        let w = mod(round.k * round.u, CURVE_N);
-        for (const [, enc] of round.mta2) {
-          w = mod(w + paillierDecrypt(this.keyPair, bigFromHex(enc)), CURVE_N);
-        }
-        for (const [, mask] of round.ownMasksW) {
-          w = mod(w - mask, CURVE_N);
-        }
-        round.ownW = w;
-        return [{ roundId: message.roundId, from: this.index, kind: "weights", w: bigToHex(w) }];
+        // The w-share is only computable when BOTH directions of the MtA are
+        // complete: every mta2 RECEIVED and every mta1 ANSWERED (the masks
+        // live in ownMasksW). Receiving the last mta2 does not imply the
+        // last answer was sent — publishing short of that poisons Σw, and
+        // weights are broadcast exactly once.
+        return this.tryPublishWeights(message.roundId);
       }
       case "weights": {
         if (message.from === this.index) return [];
         round.weights.set(message.from, bigFromHex(message.w));
-        if (process.env.ECDSA_DEBUG) {
-          console.log(`[party ${this.index}] weights from ${message.from}: ${round.weights.size}/${this.participants.length - 1} round=${message.roundId.slice(-10)}`);
-        }
-        if (round.weights.size < this.participants.length - 1) return [];
-        if (round.mta3Sent) return []; // already inverted — one emission is enough
-        round.mta3Sent = true;
-        let w = round.ownW!;
-        for (const [, value] of round.weights) w = mod(w + value, CURVE_N);
-        if (w === 0n) throw new Error("Threshold ECDSA: degenerate nonce (w = 0) — retry");
-        const wInv = powCurve(w, CURVE_N - 2n);
-        round.c = mod(round.u * wInv, CURVE_N);
-        round.ownP = mod(round.c * round.z, CURVE_N);
-        return [{ roundId: message.roundId, from: this.index, kind: "mta3", enc: bigToHex(paillierEncrypt(this.keyPair.publicKey, round.c)) }];
+        return this.tryAdvanceInversion(message.roundId);
       }
       case "mta3": {
         if (message.from === this.index) return [];
         if (round.respondedP.has(message.from)) return []; // already answered this sender
         const senderPk = round.keys.get(message.from);
-        if (!senderPk) return []; // the announce is still in flight
+        if (!senderPk) {
+          round.pending.push(message);
+          return [];
+        }
         const rho = randomBelowBound(senderPk.n - PRODUCT_BOUND);
         const masked = paillierMask(senderPk, bigFromHex(message.enc), round.z, rho);
         round.ownMasksP.set(message.from, rho);
         round.respondedP.add(message.from);
-        return [{ roundId: message.roundId, from: this.index, to: message.from, kind: "mta4", enc: bigToHex(masked) }];
+        // This was possibly the LAST outstanding mta3 response — the partial
+        // may now be complete on the sending side too.
+        return [
+          { roundId: message.roundId, from: this.index, to: message.from, kind: "mta4", enc: bigToHex(masked) },
+          ...this.emitPartial(message.roundId),
+        ];
       }
       case "mta4": {
         if (message.to !== this.index || message.from === this.index) return [];
@@ -312,10 +333,64 @@ export class ThresholdEcdsaParty {
     }
   }
 
+  /**
+   * Publishes the party's w-share once BOTH MtA directions are complete:
+   * every mta2 received AND every incoming mta1 answered. Out-of-order
+   * delivery can complete these in either order, so BOTH the mta2 and the
+   * mta1 handlers call this. Broadcast exactly once.
+   */
+  private tryPublishWeights(roundId: string): EcdsaRoundMessage[] {
+    const round = this.round(roundId);
+    if (round.weightsSent) return [];
+    if (round.mta2.size < this.participants.length - 1) return [];
+    if (round.respondedW.size < this.participants.length - 1) return [];
+    // wᵢ = kᵢuᵢ + Σⱼ≠ᵢ (kᵢuⱼ + ρᵢⱼ) − Σ masks used while responding
+    let w = mod(round.k * round.u, CURVE_N);
+    for (const [, enc] of round.mta2) {
+      w = mod(w + paillierDecrypt(this.keyPair, bigFromHex(enc)), CURVE_N);
+    }
+    for (const [, mask] of round.ownMasksW) {
+      w = mod(w - mask, CURVE_N);
+    }
+    round.ownW = w;
+    round.weightsSent = true;
+    // Other parties' weights may have ALREADY arrived — advance the
+    // inversion in the same breath.
+    return [...this.tryAdvanceInversion(roundId), { roundId, from: this.index, kind: "weights", w: bigToHex(w) }];
+  }
+
+  /**
+   * Advances the masked inversion when BOTH deps are in: the party's own
+   * w-share (from the mta2 stage) and every other participant's broadcast
+   * weight. Out-of-order delivery may satisfy these in either order, so
+   * BOTH the mta2 and weights handlers call this.
+   */
+  private tryAdvanceInversion(roundId: string): EcdsaRoundMessage[] {
+    const round = this.round(roundId);
+    if (round.mta3Sent) return [];
+    if (round.weights.size < this.participants.length - 1) return [];
+    if (round.ownW === undefined) return []; // the mta2 stage hasn't completed
+    let w = round.ownW;
+    for (const [, value] of round.weights) w = mod(w + value, CURVE_N);
+    if (w === 0n) throw new Error("Threshold ECDSA: degenerate nonce (w = 0) — retry");
+    const wInv = powCurve(w, CURVE_N - 2n);
+    round.c = mod(round.u * wInv, CURVE_N);
+    round.ownP = mod(round.c * round.z, CURVE_N);
+    round.mta3Sent = true;
+    return [{ roundId, from: this.index, kind: "mta3", enc: bigToHex(paillierEncrypt(this.keyPair.publicKey, round.c)) }];
+  }
+
   /** σᵢ = cᵢ·h + r·pᵢ  (pᵢ = cᵢzᵢ + Σⱼ≠ᵢ decrypted MtA halves). */
   private emitPartial(roundId: string): EcdsaRoundMessage[] {
     const round = this.round(roundId);
     if (round.partialSent || !round.c || !round.r || !round.ownP) return [];
+    // The pᵢ sum is only complete when BOTH directions of this MtA are done:
+    // every mta4 RECEIVED and every mta3 ANSWERED (the responder-side masks
+    // live in ownMasksP). A partial emitted short of either drops mask-
+    // cancellation terms and poisons the combined signature — and
+    // partialSent locks the damage in.
+    if (round.mta4.size < this.participants.length - 1) return [];
+    if (round.respondedP.size < this.participants.length - 1) return [];
     let p = round.ownP;
     for (const [, enc] of round.mta4) {
       p = mod(p + paillierDecrypt(this.keyPair, bigFromHex(enc)), CURVE_N);
@@ -341,15 +416,43 @@ export class ThresholdEcdsaParty {
     this.digests.set(roundId, digest);
   }
 
+  /** Test/debug access: exchange-set completeness for a round. */
+  debugSets(roundId: string): string {
+    const round = this.round(roundId);
+    const n = this.participants.length - 1;
+    return [
+      `mta2=${round.mta2.size}/${n}`,
+      `maskW=${round.ownMasksW.size}/${n}`,
+      `respW=${round.respondedW.size}/${n}`,
+      `weights=${round.weights.size}/${n}`,
+      `mta4=${round.mta4.size}/${n}`,
+      `maskP=${round.ownMasksP.size}/${n}`,
+      `respP=${round.respondedP.size}/${n}`,
+      `pending=${round.pending.length}`,
+    ].join(" ");
+  }
+
   /** Test/debug access: the party's private pieces for a round. */
   debugState(roundId: string): {
     k: bigint; u: bigint; z: bigint; c?: bigint; ownW?: bigint; ownP?: bigint;
     r?: bigint; points: Record<number, string>;
+    /** Paillier-decrypted value of each received mta2, keyed by sender. */
+    decW: Record<number, string>;
+    /** Paillier-decrypted value of each received mta4, keyed by sender. */
+    decP: Record<number, string>;
+    /** The masks this party used when RESPONDING (mta2/mta4 it sent). */
+    masksW: Record<number, string>;
+    masksP: Record<number, string>;
   } {
     const round = this.round(roundId);
+    const dec = (encs: Map<number, string>) =>
+      Object.fromEntries([...encs.entries()].map(([f, e]) => [f, bigToHex(paillierDecrypt(this.keyPair, bigFromHex(e)))]));
+    const masks = (m: Map<number, bigint>) => Object.fromEntries([...m.entries()].map(([f, v]) => [f, bigToHex(v)]));
     return {
       k: round.k, u: round.u, z: round.z, c: round.c, ownW: round.ownW, ownP: round.ownP,
       r: round.r, points: Object.fromEntries([...round.points.entries()].map(([f, p]) => [f, hexOf(p).slice(0, 20)])),
+      decW: dec(round.mta2), decP: dec(round.mta4),
+      masksW: masks(round.ownMasksW), masksP: masks(round.ownMasksP),
     };
   }
 }
