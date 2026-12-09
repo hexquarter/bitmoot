@@ -211,7 +211,7 @@ export function PaymentFlowDiagram() {
 
       <rect x={20} y={y0 + 190} width={780} height={40} rx={6} fill="#131611" stroke={sats} strokeDasharray="4 4" />
       <text x={410} y={y0 + 208} textAnchor="middle" fill={sats} fontSize={11} fontFamily="JetBrains Mono, monospace">
-        protocol fee 0.3% of outbound (DEX taker rate) — CAPPED at 1M sats (~500 USDB) per payment
+        tiered protocol fee: 1% under 1 BTC, 0.3% above — CAPPED at 1M sats (~500 USDB) per payment
       </text>
       <text x={410} y={y0 + 223} textAnchor="middle" fill={inkLow} fontSize={10} fontFamily="JetBrains Mono, monospace">
         big L1 sweeps stay affordable · the fee is visible on every proposal before any vote

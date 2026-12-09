@@ -186,8 +186,8 @@ export function Index() {
           <span className="font-mono text-xs tracking-[.1em] text-ink-low">SELF-CUSTODY</span>
         </div>
         <div className="border-r border-rule py-[22px] pr-[25px] last:border-r-0 [&:nth-child(n+2)]:pl-[25px] max-[800px]:[&:nth-child(2)]:border-r-0 max-[800px]:[&:nth-child(n+3)]:border-t max-[800px]:[&:nth-child(3)]:pl-0 max-[800px]:[&:nth-child(4)]:pl-[25px]">
-          <strong className="block font-mono text-[23px] font-normal">0.3%</strong>
-          <span className="font-mono text-xs tracking-[.1em] text-ink-low">PROTOCOL FEE ON VALIDATED PAYMENTS — CAPPED AT 1M SATS. CHEAPER THAN A DEX SWAP, AT ANY SIZE.</span>
+          <strong className="block font-mono text-[23px] font-normal">0.3–1%</strong>
+          <span className="font-mono text-xs tracking-[.1em] text-ink-low">TIERED PROTOCOL FEE — 0.3% ON A BITCOIN AND UP, 1% BELOW. CAPPED AT 1M SATS. SHOWN BEFORE THE VOTE.</span>
         </div>
       </section>
 
@@ -354,7 +354,7 @@ export function Index() {
         <div className="border-t border-rule max-[800px]:mt-[50px]">
           {[
             ["What does BitMoot cost?",
-              "Joining, governing and holding are free. Moving money carries a protocol fee of 0.3% — the standard DEX taker fee — paid in bitcoin or USDB from the org's own wallet, and capped at 1M sats (~0.01 BTC), so vault-scale withdrawals exit for less than any exchange charges. Every proposal shows the fee before the vote — a council approves both the payment and the fee, in the open."],
+              "Joining, governing and holding are free. Moving money carries a tiered protocol fee: 1% on payments under a bitcoin, 0.3% — the standard DEX taker fee — on a bitcoin and up, always capped at 1M sats (~0.01 BTC) so vault-scale withdrawals exit for less than any exchange charges. Paid in bitcoin or USDB from the org's own wallet. Every proposal shows the fee before the vote — a council approves both the payment and the fee, in the open."],
             ["Why a fee if the software is open?",
               "Because coordinating a live council costs real resources: relays, quorum rounds, maintenance and support. The fee is only charged when your organization moves money — if nothing moves, you pay nothing."],
             ["Subscriptions? Seats? Custody?",
@@ -396,7 +396,7 @@ export function Index() {
             <li>PASSKEY OR RECOVERY KEY — KEYS NEVER LEAVE THE DEVICE</li>
             <li>OPERATIONAL WALLET + M-OF-N RESERVE FROM DAY ONE</li>
             <li>GOVERNANCE BY VOTE — EVEN THE ORG'S OWN RULES</li>
-            <li>0.3% PROTOCOL FEE, CAPPED AT 1M SATS — SHOWN BEFORE THE VOTE</li>
+            <li>1% PROTOCOL FEE, 0.3% ON A BITCOIN AND UP — CAPPED AT 1M SATS, SHOWN BEFORE THE VOTE</li>
           </ul>
         </div>
       </section>

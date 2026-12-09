@@ -86,7 +86,7 @@ const PAGES: DocPage[] = [
           <>
             <ul className="ml-5 list-disc space-y-1.5">
               <li><b>Open protocol, free to join.</b> Holding, governing and participating cost nothing. No subscriptions, no seats, no custody.</li>
-              <li><b>The fee pays for the network, not the wallet.</b> Outbound payments carry a <b>0.3% protocol fee — the standard DEX taker fee (Uniswap, SushiSwap) — capped at 1M sats (~0.01 BTC)</b>. Payments up to ~3.3 BTC pay the rate; beyond that the flat cap wins: a 100 BTC vault sweep exits for 0.01 BTC, less than a DEX swap would cost. The fee is visible on every proposal before any vote.</li>
+              <li><b>The fee pays for the network, not the wallet.</b> Outbound payments carry a <b>tiered protocol fee: 1% under a bitcoin, 0.3% — the standard DEX taker fee — on a bitcoin and up, capped at 1M sats (~0.01 BTC)</b>. The more you move per payment, the less each sat costs to move — and a 100 BTC vault sweep exits for 0.01 BTC, less than a DEX swap would cost. The fee is visible on every proposal before any vote.</li>
               <li><b>Keys live in thresholds.</b> No device ever holds the org key. No server ever sees a full share set. The coordinator combines partials it can never turn into a key.</li>
               <li><b>Relays are dumb pipes.</b> Censorship-resistant by multi-relay publish; the org's record is the set of signed events, not a database row.</li>
               <li><b>Regtest-proven.</b> Every claim in these docs is exercised by the repo's e2e suites against a local Spark operator cluster.</li>
@@ -283,7 +283,7 @@ NODE_TLS_REJECT_UNAUTHORIZED=0 LOCAL_STACK=1 npx tsx scripts/council-regtest-dkg
         body: (
           <>
             <p>
-              Outbound payments carry a <b>0.3% protocol fee — the standard DEX taker fee — capped at 1,000,000 sats (500 USDB)</b> per payment. It is computed identically on every device, shown on the proposal, and checked by every member during the quorum round — a proposal whose fee doesn't match its own arithmetic fails verification.
+              Outbound payments carry a <b>tiered protocol fee: 1% on payments under a bitcoin, 0.3% on a bitcoin and up, capped at 1,000,000 sats (500 USDB)</b> per payment. It is computed identically on every device, shown on the proposal, and checked by every member during the quorum round — a proposal whose fee doesn't match its own arithmetic fails verification.
             </p>
             <p>
               The cap is the point: it makes deep-storage sweeps economically rational (a $2M vault sweep pays the same as a $4k lightning payout), while small payments stay proportional. Fees are paid in bitcoin. Nothing else is ever charged — joining, governing and holding are free.
