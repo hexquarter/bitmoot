@@ -53,6 +53,7 @@ const quietLink = "font-mono text-[11px] uppercase text-ink-mid hover:text-ink-h
 
 export function Index() {
   const [block, setBlock] = useState(905421);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setBlock((value) => value + 1), 600000);
@@ -62,7 +63,7 @@ export function Index() {
   return (
     /* Links inherit their color and get the 160ms color/border/transform transitions. */
     <main className="min-h-screen overflow-hidden bg-bg-void font-display text-[16px] leading-[1.6] text-ink-hi [&_a]:text-inherit [&_a]:no-underline [&_a]:transition-[color,border-color,transform,background-color] [&_a]:duration-150 [&_a]:motion-reduce:transition-none [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-2 [&_a:focus-visible]:outline-ink-hi">
-      <header className="flex h-[68px] items-center justify-between border-b border-rule px-[clamp(20px,5vw,72px)]">
+      <header className="relative flex h-[68px] items-center justify-between border-b border-rule px-[clamp(20px,5vw,72px)]">
         <a className="font-mono text-[15px] font-semibold tracking-[.14em]" href="/" aria-label="BitMoot home">
           BIT<span className="font-light">MOOT</span>
           <b className="font-medium text-sats">.</b>
@@ -75,9 +76,29 @@ export function Index() {
           <a className="text-ink-mid hover:text-ink-hi" href="#faq">Pricing &amp; FAQ</a>
           <Link className="text-ink-mid hover:text-ink-hi" to="/docs">Docs</Link>
         </nav>
-        <Link className={`${label} border-l border-rule-strong pl-6 text-ink-mid hover:text-ink-hi`} to="/auth">
+        <Link className={`${label} border-l border-rule-strong pl-6 text-ink-mid hover:text-ink-hi max-[800px]:hidden`} to="/auth">
           REGISTER YOUR DAO <span className="ml-[7px] text-sats">↗</span>
         </Link>
+        {/* Mobile: the nav and register collapse into a disclosure menu. */}
+        <button
+          className="ml-auto flex h-10 w-10 items-center justify-center border border-rule text-ink-mid hover:text-ink-hi max-[800px]:flex hidden"
+          aria-expanded={menuOpen}
+          aria-label="Toggle navigation menu"
+          onClick={() => setMenuOpen((v) => !v)}
+        >
+          <span className="font-mono text-[17px] leading-none">{menuOpen ? "×" : "≡"}</span>
+        </button>
+        {menuOpen && (
+          <div className="absolute inset-x-0 top-[68px] z-30 border-b border-rule bg-bg-void/98 backdrop-blur max-[800px]:block hidden" onClick={() => setMenuOpen(false)}>
+            <nav className={`${label} flex flex-col px-[clamp(20px,5vw,72px)] py-3`} aria-label="Mobile navigation">
+              {[["#use-cases", "Use cases"], ["#stack", "The stack"], ["#how-it-works", "How it works"], ["#self-sovereign", "Self-sovereign"], ["#faq", "Pricing & FAQ"]].map(([href, text]) => (
+                <a key={href} className="border-b border-rule py-3.5 text-ink-mid last:border-b-0 hover:text-ink-hi" href={href}>{text}</a>
+              ))}
+              <Link className="border-b border-rule py-3.5 text-ink-mid hover:text-ink-hi" to="/docs">Docs</Link>
+              <Link className="py-3.5 text-sats" to="/auth">REGISTER YOUR DAO ↗</Link>
+            </nav>
+          </div>
+        )}
       </header>
 
       <section

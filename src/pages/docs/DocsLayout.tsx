@@ -109,6 +109,7 @@ function SearchDialog({ open, onClose }: { open: boolean; onClose: () => void })
 
 export function DocsLayout({ children }: { children: React.ReactNode }) {
   const [searchOpen, setSearchOpen] = useSearchOpen();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const groups = useMemo(() => {
     const map = new Map<string, typeof DOC_PAGES>();
     for (const page of DOC_PAGES) {
@@ -119,14 +120,59 @@ export function DocsLayout({ children }: { children: React.ReactNode }) {
     return [...map.entries()];
   }, []);
 
+  const navContent = (
+    <>
+      {groups.map(([group, pages]) => (
+        <div key={group} className="mb-6">
+          <p className={`mb-2 ${label} text-ink-low`}>{group}</p>
+          <ul className="space-y-[3px]">
+            {pages.map((page) => (
+              <li key={page.slug}>
+                <NavLink
+                  to={`/docs/${page.slug}`}
+                  onClick={() => setMobileNavOpen(false)}
+                  className={({ isActive }) =>
+                    `flex gap-2.5 rounded px-2 py-1 text-[13.5px] transition-colors ${
+                      isActive ? "bg-bg-inset text-sats" : "text-ink-mid hover:text-ink-hi"
+                    }`
+                  }
+                >
+                  <span className="font-mono text-[11px] leading-[1.8] text-ink-low">{page.n}</span>
+                  {page.title}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <div className="mt-8 border-t border-rule pt-4">
+        <p className={`${label} text-ink-low`}>HOSTED BY DEFAULT</p>
+        <p className="mt-2 text-[12.5px] leading-[1.6] text-ink-low">
+          The hosted path gets you live in one sitting — or run the relay, coordinator and operators yourself. Regtest-proven.
+        </p>
+      </div>
+    </>
+  );
+
   return (
     <main className="min-h-screen bg-bg-void font-display text-[16px] leading-[1.65] text-ink-hi">
       <header className="sticky top-0 z-20 flex h-[68px] items-center justify-between border-b border-rule bg-bg-void/95 px-[clamp(20px,5vw,72px)] backdrop-blur">
-        <Link className="font-mono text-[15px] font-semibold tracking-[.14em]" to="/" aria-label="BitMoot home">
-          BIT<span className="font-light">MOOT</span>
-          <b className="font-medium text-sats">.</b>
-          <span className="ml-3 hidden font-mono text-[10px] uppercase tracking-[.14em] text-ink-low sm:inline">PROTOCOL DOCS</span>
-        </Link>
+        <div className="flex items-center gap-3">
+          {/* Mobile: collapse the page sidebar behind a disclosure button. */}
+          <button
+            className="flex h-10 w-10 items-center justify-center border border-rule text-ink-mid hover:text-ink-hi max-[900px]:flex hidden"
+            aria-expanded={mobileNavOpen}
+            aria-label="Toggle documentation menu"
+            onClick={() => setMobileNavOpen((v) => !v)}
+          >
+            <span className="font-mono text-[17px] leading-none">{mobileNavOpen ? "×" : "≡"}</span>
+          </button>
+          <Link className="font-mono text-[15px] font-semibold tracking-[.14em]" to="/" aria-label="BitMoot home">
+            BIT<span className="font-light">MOOT</span>
+            <b className="font-medium text-sats">.</b>
+            <span className="ml-3 hidden font-mono text-[10px] uppercase tracking-[.14em] text-ink-low sm:inline">PROTOCOL DOCS</span>
+          </Link>
+        </div>
         <div className="flex items-center gap-5">
           <button
             onClick={() => setSearchOpen(true)}
@@ -136,42 +182,29 @@ export function DocsLayout({ children }: { children: React.ReactNode }) {
             <span>⌕ Search</span>
             <kbd className="hidden border border-rule px-1 text-[10px] sm:inline">⌘K</kbd>
           </button>
-          <Link className={`${label} border-l border-rule-strong pl-5 text-ink-mid hover:text-ink-hi`} to="/">
+          <Link className={`${label} border-l border-rule-strong pl-5 text-ink-mid hover:text-ink-hi max-[640px]:hidden`} to="/">
             ← BACK
           </Link>
         </div>
       </header>
 
+      {/* Mobile drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-30 max-[900px]:block hidden" onClick={() => setMobileNavOpen(false)}>
+          <div className="absolute inset-0 bg-black/50" />
+          <nav
+            aria-label="Documentation"
+            className="absolute inset-y-0 left-0 w-[280px] max-w-[85vw] overflow-y-auto border-r border-rule bg-bg-void px-4 py-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {navContent}
+          </nav>
+        </div>
+      )}
+
       <div className="mx-auto grid max-w-[1240px] grid-cols-[250px_minmax(0,1fr)] gap-[clamp(28px,5vw,64px)] px-[clamp(20px,4vw,48px)] py-[clamp(32px,4vw,56px)] max-[900px]:grid-cols-1">
         <nav aria-label="Documentation" className="sticky top-[92px] max-h-[calc(100vh-110px)] self-start overflow-y-auto max-[900px]:hidden">
-          {groups.map(([group, pages]) => (
-            <div key={group} className="mb-6">
-              <p className={`mb-2 ${label} text-ink-low`}>{group}</p>
-              <ul className="space-y-[3px]">
-                {pages.map((page) => (
-                  <li key={page.slug}>
-                    <NavLink
-                      to={`/docs/${page.slug}`}
-                      className={({ isActive }) =>
-                        `flex gap-2.5 rounded px-2 py-1 text-[13.5px] transition-colors ${
-                          isActive ? "bg-bg-inset text-sats" : "text-ink-mid hover:text-ink-hi"
-                        }`
-                      }
-                    >
-                      <span className="font-mono text-[11px] leading-[1.8] text-ink-low">{page.n}</span>
-                      {page.title}
-                    </NavLink>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-          <div className="mt-8 border-t border-rule pt-4">
-            <p className={`${label} text-ink-low`}>OPEN PROTOCOL</p>
-            <p className="mt-2 text-[12.5px] leading-[1.6] text-ink-low">
-              Self-host everything: the relay, the coordinator and the operators. Regtest-proven.
-            </p>
-          </div>
+          {navContent}
         </nav>
 
         <div className="min-w-0">{children}</div>

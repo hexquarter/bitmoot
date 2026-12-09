@@ -15,6 +15,23 @@ import {
   PaymentFlowDiagram,
   ThresholdEcdsaDiagram,
 } from "./diagrams";
+import shotCreate from "../assets/docs/01-create-org.png";
+import shotCeremony from "../assets/docs/02-ceremony.png";
+import shotTreasury from "../assets/docs/03-treasury.png";
+import shotProposals from "../assets/docs/04-proposals.png";
+import shotMembers from "../assets/docs/05-members.png";
+import shotPayments from "../assets/docs/06-payments.png";
+import shotFeed from "../assets/docs/07-feed.png";
+import shotMobile from "../assets/docs/08-docs-mobile.png";
+
+function Shot({ src, caption }: { src: string; caption: string }) {
+  return (
+    <figure className="my-5 overflow-hidden rounded-lg border border-rule bg-bg-panel">
+      <img src={src} alt={caption} className="block w-full" loading="lazy" />
+      <figcaption className="border-t border-rule px-4 py-2 text-center font-mono text-[10px] uppercase tracking-[.12em] text-ink-low">{caption}</figcaption>
+    </figure>
+  );
+}
 
 export interface DocSection {
   id: string;
@@ -24,7 +41,7 @@ export interface DocSection {
 
 export interface DocPage {
   slug: string;
-  group: "GETTING STARTED" | "PROTOCOL" | "CRYPTOGRAPHY" | "OPERATIONS";
+  group: "GETTING STARTED" | "PROTOCOL" | "CRYPTOGRAPHY" | "OPERATIONS" | "ADVANCED";
   n: string;
   title: string;
   lede: string;
@@ -103,65 +120,122 @@ const PAGES: DocPage[] = [
     group: "GETTING STARTED",
     n: "02",
     title: "Getting started",
-    lede: "From zero to a functioning council wallet on regtest: relay, coordinator, spark operators, then an org with a founding ceremony.",
+    lede: "One sitting from zero to a council wallet: create the org, invite your council, run the founding ceremony, take a payment. Hosted, self-custodial, no seed anywhere.",
     sections: [
       {
-        id: "stack",
-        title: "Run the stack",
+        id: "account",
+        title: "Create your account",
         body: (
           <>
-            <p>Four moving pieces, all local:</p>
-            <Code>{`# 1. The dev relay (Nostr, port 7790)
-npx tsx scripts/dev-relay.ts
-
-# 2. The coordinator (HTTP :8090 + Nostr combiner)
-COORDINATOR_RELAYS=ws://127.0.0.1:7790 npx tsx coordinator/index.ts
-
-# 3. A local Spark operator cluster (bitcoind + electrs + 3 SOs)
-docker compose -f deploy/spark-regtest.yaml -p dkg up -d
-
-# 4. The app
-npm run dev`}</Code>
             <p>
-              The app defaults to <code>ws://127.0.0.1:7790</code> and the coordinator at <code>http://localhost:8090</code> (override with <code>VITE_COORDINATOR_URL</code>). The operator cluster's CA is trusted via <code>OPERATOR_CA_DIR</code>.
+              BitMoot needs no password and no server account: you sign in with a <b>passkey</b> (Face ID / Touch ID — your Nostr key is derived inside the device's secure enclave), a browser extension, or a recovery key. Your account is portable — it works across devices and apps.
+            </p>
+            <p>
+              Press <b>REGISTER YOUR DAO</b> on the home page and pick a passkey. That's the whole ceremony.
+            </p>
+          </>
+        ),
+      },
+      {
+        id: "create-org",
+        title: "Create the organization",
+        body: (
+          <>
+            <p>
+              From your account, <b>Start a group</b>: name the org, describe it, and invite your council by their Nostr addresses (npub…). Set how many approvals money needs — for a serious treasury, 3-of-5.
+            </p>
+            <Shot src={shotCreate} caption="Create an organization — name, council invites, approval threshold" />
+            <p>
+              Under <b>Wallet security</b> choose <b>Advanced — no seed ever</b>: the wallet key is generated jointly by the founding council in a DKG ceremony, and no device — including yours — ever holds it. The Standard option (device-generated, split into encrypted admin shares) exists for instant one-person setups.
+            </p>
+          </>
+        ),
+      },
+      {
+        id: "ceremony",
+        title: "The founding ceremony",
+        body: (
+          <>
+            <p>
+              Creating the org publishes your cryptographic randomness and opens the founding ceremony. Every founding member contributes the first time they open the org — their device verifies everyone else's commitments and publishes its own. When enough members have contributed, the council config is published and the wallet exists.
+            </p>
+            <Shot src={shotCeremony} caption="Org live — founding ceremony started, randomness published" />
+            <p>
+              Track progress on the treasury page. Members who miss the round don't block the wallet forever — a repair ceremony can be started later from the same panel.
+            </p>
+          </>
+        ),
+      },
+      {
+        id: "treasury-journey",
+        title: "The treasury: hot + cold",
+        body: (
+          <>
+            <p>
+              The treasury has two pools. The <b>council wallet</b> (Spark) is for frequent payments — lightning, Spark transfers and USDB, instant, every movement gated by M live approvals. The <b>reserve vault</b> is a Taproot multisig on Bitcoin L1 for deep storage: no single admin can withdraw anything.
+            </p>
+            <Shot src={shotTreasury} caption="Treasury — operational cap, hot wallet, and the L1 reserve vault" />
+            <p>
+              Set the <b>operational cap</b>: hot payments above it are refused and must settle through the vault with a passed proposal. Excess automatically sweeps to cold storage — the treasury can't drift hot.
+            </p>
+          </>
+        ),
+      },
+      {
+        id: "governance-journey",
+        title: "Governance: propose and vote",
+        body: (
+          <>
+            <p>
+              Spending starts as a <b>proposal</b> — recipient, amount, and the protocol fee, all visible before any vote. Members vote from their own devices; every vote is signed and encrypted. When the tally passes, the payment executes through the committee.
+            </p>
+            <Shot src={shotProposals} caption="Proposals — encrypted votes, live quorum, nothing moves without M approvals" />
+            <p>
+              Governance isn't just money: thresholds, signers, members and permissions change by vote too, and every decision lands in the <b>org feed</b> — a signed, public, portable record.
+            </p>
+            <Shot src={shotFeed} caption="Org feed — signed updates, forgery-proof, portable" />
+          </>
+        ),
+      },
+      {
+        id: "payments-journey",
+        title: "Take a payment, make a payment",
+        body: (
+          <>
+            <p>
+              Inbound: the treasury's receive flow gives the payer a deposit address; deposits claim through the committee automatically. Outbound: propose, vote, and pay in seconds over lightning or USDB — within the operational cap.
+            </p>
+            <Shot src={shotPayments} caption="Payments — lightning and USDB, quorum-gated, fee shown upfront" />
+            <p>
+              Members manage everything from one workspace — switch orgs, review join requests, set your policy:
+            </p>
+            <Shot src={shotMembers} caption="Members — join requests, roles, and per-device policy" />
+          </>
+        ),
+      },
+      {
+        id: "cost",
+        title: "What it costs",
+        body: (
+          <>
+            <p>
+              Nothing to join, govern or hold. When money moves, the protocol takes a <b>tiered fee: 1% under a bitcoin, 0.3% on a bitcoin and up, never more than 1M sats</b> — shown on every proposal before the vote. It's paid in bitcoin from the org's own wallet. There is no subscription and no seats.
             </p>
             <Note>
-              The relay is a NIP-01 subset with full tag filtering and frame tracing (<code>RELAY_TRACE=1</code>). It is part of the runnable stack, not a toy: the e2e suites run against it.
+              Everything here runs on the hosted infrastructure by default. If you'd rather run the coordinator, relays and operators yourself, see <a href="/docs/self-hosting">Self-hosting</a> — the protocol is yours either way.
             </Note>
           </>
         ),
       },
       {
-        id: "first-org",
-        title: "Found an org",
+        id: "on-mobile",
+        title: "Works on mobile",
         body: (
           <>
-            <ol className="ml-5 list-decimal space-y-2">
-              <li><b>Create the org</b> — publishes kind 30078 (org config) signed by your identity key.</li>
-              <li><b>Invite members</b> — each joins with a passkey-derived Nostr key; the org's member list lives on the config event.</li>
-              <li><b>Run the founding ceremony</b> — the DKG panel's <em>"Start founding ceremony"</em> CTA walks every member through one round: each publishes a verifiable polynomial contribution (30089) and receives wrapped shares (30079). When enough contributions verify, the app publishes the 30082 council config — the wallet exists.</li>
-              <li><b>Fund it</b> — a regtest deposit addressed to the committee's static deposit key; the claim runs as a committee round (see <a href="/docs/threshold-crypto">Threshold cryptography</a>).</li>
-              <li><b>Pay</b> — propose a payment, collect votes, and the quorum round signs through the coordinator.</li>
-            </ol>
-          </>
-        ),
-      },
-      {
-        id: "verify",
-        title: "Verify everything yourself",
-        body: (
-          <>
-            <Code>{`# the threshold protocol, offline (10 checks)
-npx tsx scripts/threshold-ecdsa-test.ts
-
-# the coordinator, live (positive + negative)
-npx tsx scripts/coordinator-e2e.ts
-
-# the full regtest DKG flow (6 checks, needs the local stack)
-NODE_TLS_REJECT_UNAUTHORIZED=0 LOCAL_STACK=1 npx tsx scripts/council-regtest-dkg.ts`}</Code>
             <p>
-              The offline suite proves the property that matters: <b>M-of-N verifies a signature under the identity key while no party — not even a colluding minority — can sign</b>, and the identity key is never reconstructed anywhere.
+              The site and docs collapse to a menu on small screens; the app is fully usable from a phone — your keys live in the device's enclave, so the phone is a full member of the council, not a second-class viewer.
             </p>
+            <Shot src={shotMobile} caption="Docs on mobile — the page menu collapses behind the ☰ button" />
           </>
         ),
       },
@@ -337,7 +411,7 @@ NODE_TLS_REJECT_UNAUTHORIZED=0 LOCAL_STACK=1 npx tsx scripts/council-regtest-dkg
   {
     slug: "threshold-crypto",
     group: "CRYPTOGRAPHY",
-    n: "07",
+    n: "08",
     title: "Threshold cryptography",
     lede: "Threshold ECDSA for identity rounds, FROST for Schnorr, ECIES chains for claim secrets — partials combine, keys never do.",
     sections: [
@@ -393,7 +467,7 @@ NODE_TLS_REJECT_UNAUTHORIZED=0 LOCAL_STACK=1 npx tsx scripts/council-regtest-dkg
   {
     slug: "coordinator",
     group: "OPERATIONS",
-    n: "08",
+    n: "09",
     title: "The coordinator",
     lede: "A hosted round-combiner you can self-host in five minutes — it opens rounds, watches Nostr, sums partials, and learns nothing.",
     sections: [
@@ -462,7 +536,7 @@ NODE_TLS_REJECT_UNAUTHORIZED=0 LOCAL_STACK=1 npx tsx scripts/council-regtest-dkg
   {
     slug: "nostr-protocol",
     group: "PROTOCOL",
-    n: "09",
+    n: "07",
     title: "The Nostr layer",
     lede: "Every event kind the protocol uses, what signs it, what's encrypted, and what the relays are allowed to know.",
     sections: [
@@ -544,11 +618,25 @@ NODE_TLS_REJECT_UNAUTHORIZED=0 LOCAL_STACK=1 npx tsx scripts/council-regtest-dkg
   /* ---------------------------------------------------------------- */
   {
     slug: "self-hosting",
-    group: "OPERATIONS",
+    group: "ADVANCED",
     n: "11",
     title: "Self-hosting",
-    lede: "The whole stack is yours to run: relay, coordinator, bitcoind, electrs and a Spark operator cluster — on one machine, on regtest or mainnet.",
+    lede: "The hosted service is optional by design: run the relay, coordinator, bitcoind, electrs and a Spark operator cluster yourself — the fee doesn't change, and neither does the protocol.",
     sections: [
+      {
+        id: "why-self-host",
+        title: "Why (and when)",
+        body: (
+          <>
+            <p>
+              The hosted path exists so an org can be live in one sitting. Self-hosting is for orgs that want full infrastructure sovereignty: your own relay (the org's record never touches anyone else's server), your own coordinator, your own operator cluster. Everything in the docs works identically — the fee is computed on-device, not by the host.
+            </p>
+            <p>
+              You can also mix: hosted relays with a self-hosted coordinator, or vice versa. The wallet finds the coordinator via <code>VITE_COORDINATOR_URL</code>; with none configured, rounds self-coordinate over the relays alone.
+            </p>
+          </>
+        ),
+      },
       {
         id: "components",
         title: "Components",
@@ -567,6 +655,25 @@ NODE_TLS_REJECT_UNAUTHORIZED=0 LOCAL_STACK=1 npx tsx scripts/council-regtest-dkg
             </table>
             <p>
               The coordinator's identity key persists to <code>.coordinator-key</code> (gitignored) so rounds survive restarts; delete it to rotate the combiner identity.
+            </p>
+          </>
+        ),
+      },
+      {
+        id: "verify",
+        title: "Verify everything yourself",
+        body: (
+          <>
+            <Code>{`# the threshold protocol, offline (10 checks)
+npx tsx scripts/threshold-ecdsa-test.ts
+
+# the coordinator, live (positive + negative)
+npx tsx scripts/coordinator-e2e.ts
+
+# the full regtest DKG flow (6 checks, needs the local stack)
+NODE_TLS_REJECT_UNAUTHORIZED=0 LOCAL_STACK=1 npx tsx scripts/council-regtest-dkg.ts`}</Code>
+            <p>
+              The offline suite proves the property that matters: <b>M-of-N verifies a signature under the identity key while no party — not even a colluding minority — can sign</b>, and the identity key is never reconstructed anywhere.
             </p>
           </>
         ),
