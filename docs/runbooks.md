@@ -151,3 +151,45 @@ requires a vault proposal and re-registration of the remaining signers.
 | Relay outage | Restart / migrate relays | Rounds re-request automatically |
 | Round expired | Auto-retry; manual fallback exists | Never re-propose the payment |
 | Anything else | Freeze is the default | Governance proceeds when possible |
+
+---
+
+## 9. The hosted relay — relay.bitmoot.xyz (deployment map)
+
+The hosted relay is the primary home for the application-specific kinds
+(30078–30089, 37000, 30052, 9703, 9705, NIP-09 deletes). Public relays are
+**backup only**: they may reject custom kinds, prune aggressively, and are
+best-effort for delivery windows that rounds depend on.
+
+**The write-protection boundary** (be precise about this — "only the app can
+write" is not achievable in an open-key protocol; these four layers are what
+is enforceable, and what matters):
+
+1. **Signature verification at write time** — content integrity is
+   cryptographic; a compromised writer cannot forge anyone's events.
+2. **Kind allowlist** — the kinds above + NIP-42's 22242. Nothing else.
+3. **NIP-42 auth for writes** — a live challenge-response with a valid user
+   key before any EVENT is accepted; anonymous writes are rejected.
+   (nostr-tools supports this out of the box: `SimplePool` with
+   `automaticallyAuth`.)
+4. **Abuse bounds** — per-key rate limits, event size caps (~64 KB covers
+   the largest mta2 payloads), connection limits.
+
+**Deployment map, in phases:**
+
+| Phase | What | Notes |
+| --- | --- | --- |
+| 0 (hours) | One **strfry** at the origin; `relay.bitmoot.xyz` → VPS | strfry is battle-tested, LMDB-durable, accepts custom kinds, and ships `sync` + `router` for horizontal scale. The TS relay can serve as the policy ingress. |
+| 0 (policy) | The four boundary layers above | Enforce in strfry's write-policy hook or in a policy layer in front. |
+| 0 (edge) | **Cloudflare proxy** in front | TLS automatic, origin IP hidden, DDoS absorbed; plain WebSocket proxying. |
+| 1 (week 1) | App NIP-42 wiring + defaults | `automaticallyAuth` in the app's pool; default relay list `[wss://relay.bitmoot.xyz, 2 public backups]`; e2e suites pointed at the hosted relay. |
+| 2 (scale) | Second strfry in another region | `strfry sync` (or `router` fan-out) + DNS health-check failover at the edge. |
+| 3 (ops) | LMDB snapshots + offsite rsync | Org history is the product — backed up like a database, not a cache. NIP-11 uptime check + disk alarms. |
+| later | Coordinator as a Cloudflare Worker (DO per round) | Same platform as the edge; the hosted stack becomes one account. |
+
+**Invariant:** the relay is never trusted for integrity — every member
+device verifies signatures independently — so a relay outage or compromise
+can withhold, never forge. That is why availability engineering (phases 2–3)
+is where the effort goes.
+
+---
