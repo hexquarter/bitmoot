@@ -16,6 +16,7 @@ import { PaymentsPage } from './pages/app/PaymentsPage'
 import { FeedPage } from './pages/app/FeedPage'
 import { ProfilePage } from './pages/app/ProfilePage'
 import { SettingsPage } from './pages/app/SettingsPage'
+import { LegalNoticePage, PrivacyPage, TermsPage } from './pages/legal/LegalPages'
 
 function App() {
   const [restoring, setRestoring] = useState(true)
@@ -49,6 +50,9 @@ function App() {
           <Route path="/" element={<Index />} />
           <Route path="/docs" element={<DocsHome />} />
           <Route path="/docs/:slug" element={<DocArticle />} />
+          <Route path="/legal" element={<LegalNoticePage />} />
+          <Route path="/legal/privacy" element={<PrivacyPage />} />
+          <Route path="/legal/terms" element={<TermsPage />} />
           <Route path="/auth" element={<AuthPage />} />
           <Route path="/app" element={<AppPage />}>
             <Route index element={<AppIndexPage />} />

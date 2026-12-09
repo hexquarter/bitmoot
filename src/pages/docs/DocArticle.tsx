@@ -91,6 +91,11 @@ export function DocArticle() {
 
         {/* prev / next */}
         <footer className="mt-16 grid gap-3 border-t border-rule pt-8 sm:grid-cols-2">
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <Link className={`${"font-mono text-xs uppercase tracking-[.12em]"} text-ink-low hover:text-ink-hi`} to="/legal">Legal notice</Link>
+            <Link className="font-mono text-xs uppercase tracking-[.12em] text-ink-low hover:text-ink-hi" to="/legal/privacy">Privacy</Link>
+            <Link className="font-mono text-xs uppercase tracking-[.12em] text-ink-low hover:text-ink-hi" to="/legal/terms">Terms</Link>
+          </div>
           {prev ? (
             <Link to={`/docs/${prev.slug}`} className="group rounded-lg border border-rule p-4 transition-colors hover:border-rule-strong">
               <p className="mb-1 font-mono text-[10px] uppercase tracking-[.12em] text-ink-low">← PREVIOUS</p>

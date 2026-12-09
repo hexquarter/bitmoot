@@ -422,9 +422,13 @@ export function Index() {
         </div>
       </section>
       <footer className={`flex justify-between px-[clamp(20px,5vw,72px)] py-[22px] ${labelMuted} max-[800px]:flex-wrap max-[800px]:gap-3`}>
-        <span>BITMOOT / 2026</span>
-        <span>PROOF, NOT PROMISES.</span>
-        <span>21M FOREVER.</span>
+        <span>BITMOOT / 2026 · HEXQUARTER EURL</span>
+        <span className="flex gap-5 max-[800px]:w-full">
+          <Link className="hover:text-ink-hi" to="/legal">LEGAL NOTICE</Link>
+          <Link className="hover:text-ink-hi" to="/legal/privacy">PRIVACY</Link>
+          <Link className="hover:text-ink-hi" to="/legal/terms">TERMS</Link>
+        </span>
+        <span className="max-[800px]:hidden">21M FOREVER.</span>
       </footer>
     </main>
   );
