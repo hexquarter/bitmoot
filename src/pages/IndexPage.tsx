@@ -407,24 +407,22 @@ export function Index() {
             Bring a group.<br />
             <em className="font-serif text-sats">Keep the keys.</em>
           </h2>
-          <p className="mt-[26px] max-w-[34ch] text-[17px] leading-[1.6] text-ink-mid">
-            Free to govern. Payments carry a small, capped protocol fee — shown on every
-            proposal, paid in bitcoin. No subscriptions, no custody, no seats to count.
+          <p className="mt-[26px] text-[17px] leading-[1.6] text-ink-mid">
+            Free to govern. <br />Payments carry a small, capped protocol fee — shown on every
+            proposal, paid in bitcoin. <br /><br />No subscriptions, no custody, no seats to count.
           </p>
         </div>
         <div className="grid max-w-[540px] justify-items-start gap-[18px] pt-[23px] max-[800px]:pt-[45px]">
           <Link className={`${buttonPrimary} px-5 py-3.5 text-xs`} to="/auth">REGISTER YOUR DAO <span className="ml-[7px] text-sats">↗</span></Link>
           <ul className="mt-2 grid gap-2.5 border-t border-rule pt-[18px] font-mono text-xs uppercase tracking-[.1em] text-ink-low">
-            <li>NO EMAIL, NO WAITLIST — YOUR KEY IS THE ACCOUNT</li>
             <li>PASSKEY OR RECOVERY KEY — KEYS NEVER LEAVE THE DEVICE</li>
             <li>OPERATIONAL WALLET + M-OF-N RESERVE FROM DAY ONE</li>
             <li>GOVERNANCE BY VOTE — EVEN THE ORG'S OWN RULES</li>
-            <li>1% PROTOCOL FEE, 0.3% ON A BITCOIN AND UP — CAPPED AT 1M SATS, SHOWN BEFORE THE VOTE</li>
           </ul>
         </div>
       </section>
       <footer className={`flex justify-between px-[clamp(20px,5vw,72px)] py-[22px] ${labelMuted} max-[800px]:flex-wrap max-[800px]:gap-3`}>
-        <span>BITMOOT / 2026 · HEXQUARTER EURL</span>
+        <span>BITMOOT / 2026 by <a className="hover:text-ink-hi" href="https://hexquarter.com" target="_blank" rel="noopener noreferrer">HEXQUARTER</a></span>
         <span className="flex gap-5 max-[800px]:w-full">
           <Link className="hover:text-ink-hi" to="/legal/privacy">PRIVACY</Link>
           <Link className="hover:text-ink-hi" to="/legal/terms">TERMS</Link>
