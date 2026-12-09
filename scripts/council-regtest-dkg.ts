@@ -280,7 +280,10 @@ async function fundViaLocalStack(sdk: Awaited<ReturnType<typeof connectCouncilWa
   });
   const fundingAddress = await funder.getSingleUseDepositAddress();
   console.log("   funding-wallet deposit address:", fundingAddress);
-  execSync(`docker exec dkg-bitcoind ${BTC_CLI} sendtoaddress ${fundingAddress} 0.0002`);
+  // The miner wallet needs loading after a container restart (-18 otherwise),
+  // and funding must come FROM it explicitly (the default wallet is empty).
+  execSync(`docker exec dkg-bitcoind ${BTC_CLI} loadwallet miner 2>/dev/null || true`);
+  execSync(`docker exec dkg-bitcoind ${BTC_CLI} -rpcwallet=miner sendtoaddress ${fundingAddress} 0.0002`);
   const block = execSync(
     `docker exec dkg-bitcoind ${BTC_CLI} -rpcwallet=miner getnewaddress`,
   ).toString().trim();

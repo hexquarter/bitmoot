@@ -2,14 +2,16 @@ import type { BreezSdk } from "@breeztech/breez-sdk-spark/web";
 import type { PaymentMethod } from "./org";
 import { payOrgLightningInvoice, sendUsdb, withdrawOnchain } from "./spark.ts";
 
-/** Platform fee charged on every approved payment: 1%, capped so a large
- *  treasury movement is never tolled. Not configurable by orgs. */
-export const PLATFORM_FEE_RATE = 0.01;
-/** Upper bound of the protocol fee on one payment (~$50 at ~$100k/BTC).
- *  Lightning-sized payments never hit it; a 1 BTC sweep pays the cap, not 1%. */
-export const PLATFORM_FEE_CAP_SATS = 50_000;
+/** Platform fee charged on every approved payment: 0.3% — the standard DEX
+ *  taker fee (Uniswap V2/V3, SushiSwap) — capped so a vault-scale treasury
+ *  movement is never tolled. Not configurable by orgs. */
+export const PLATFORM_FEE_RATE = 0.003;
+/** Upper bound of the protocol fee on one payment (0.01 BTC ≈ $500 at
+ *  ~$50k/BTC). Payments up to ~3.3 BTC pay the rate; above that the flat cap
+ *  beats any DEX taker fee — a 100 BTC sweep exits for 0.01 BTC, not 0.3. */
+export const PLATFORM_FEE_CAP_SATS = 1_000_000;
 /** USDB equivalent of the cap. */
-export const PLATFORM_FEE_CAP_USDB = 50;
+export const PLATFORM_FEE_CAP_USDB = 500;
 
 /** The fee destination comes from the platform deployment, never from org settings. */
 export function platformFeeAddress(): string | null {
