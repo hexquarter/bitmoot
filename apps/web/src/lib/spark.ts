@@ -1,4 +1,4 @@
-import type { BreezSdk, OnchainConfirmationSpeed } from "@breeztech/breez-sdk-spark/web";
+import type { BreezSdk, OnchainConfirmationSpeed, Payment } from "@breeztech/breez-sdk-spark/web";
 import { isOrgAdmin } from "./org.ts";
 import { getSettings } from "./settings.ts";
 
@@ -366,24 +366,37 @@ export interface OrgTransfer {
   token: string | null;
   /** The USDB-formatted amount for stablecoin movements. */
   usdbAmount: string | null;
+  /** Destination when the payment record carries it (lightning invoice,
+   *  on-chain withdraw address) — null for plain Spark/token transfers. */
+  destination: string | null;
 }
 
 export async function getOrgTransfers(wallet: BreezSdk, limit = 25): Promise<OrgTransfer[]> {
   const res = await wallet.listPayments({ limit, sortAscending: false });
-  return res.payments.map((payment) => {
-    const tokenDetails = payment.details?.type === "token" ? payment.details : null;
-    const isUsdb = tokenDetails?.metadata?.identifier === USDB_TOKEN_ID;
-    return {
-      id: payment.id,
-      type: payment.method,
-      status: payment.status,
-      amount: payment.amount,
-      direction: payment.paymentType === "receive" ? "INCOMING" : "OUTGOING",
-      createdAt: payment.timestamp,
-      token: tokenDetails ? (isUsdb ? "USDB" : "token") : null,
-      usdbAmount: isUsdb ? formatUsdb(payment.amount) : null,
-    };
-  });
+  return res.payments.map(paymentToOrgTransfer);
+}
+
+/** UI-neutral mapping of one SDK payment record. */
+function paymentToOrgTransfer(payment: Payment): OrgTransfer {
+  const details = payment.details;
+  const tokenDetails = details?.type === "token" ? details : null;
+  const isUsdb = tokenDetails?.metadata?.identifier === USDB_TOKEN_ID;
+  const destination =
+    details?.type === "lightning" ? details.invoice
+    : details?.type === "withdraw" ? details.destinationAddress
+    : details?.type === "spark" ? details.invoiceDetails?.invoice ?? null
+    : null;
+  return {
+    id: payment.id,
+    type: payment.method,
+    status: payment.status,
+    amount: payment.amount,
+    direction: payment.paymentType === "receive" ? "INCOMING" : "OUTGOING",
+    createdAt: payment.timestamp,
+    token: tokenDetails ? (isUsdb ? "USDB" : "token") : null,
+    usdbAmount: isUsdb ? formatUsdb(payment.amount) : null,
+    destination,
+  };
 }
 
 /** Format a USDB bigint amount for display (6 decimals). */
@@ -392,4 +405,143 @@ export function formatUsdb(amount: bigint): string {
   const whole = amount / BigInt(units);
   const frac = (amount % BigInt(units)).toString().padStart(USDB_DECIMALS, "0").replace(/0+$/, "");
   return frac ? `${whole}.${frac}` : `${whole}`;
+}
+
+/* ── on-device execution cross-check ─────────────────────────────────────
+ * Every signer can settle the question "was THIS approved request paid?"
+ * from their own device: the execution event binds the proposal to a Spark
+ * payment id, and each signer's device holds the org wallet, so the actual
+ * transfer is fetchable straight from the payment network — no relay or
+ * admin in that path. This helper matches the two and asserts the claims
+ * the transfer record actually carries. */
+
+/** The pieces of a decrypted proposal the check asserts against. */
+export interface PaymentExecutionClaims {
+  method?: string;
+  /** Invoice / Spark address / on-chain address approved by the proposal. */
+  payee?: string;
+  amountSats?: number;
+  amountUsd?: number;
+  /** The payment reference recorded in the Kind.Execution event. */
+  executionReference?: string;
+}
+
+/** One assertion: `ok: false` fails the check, `ok: null` = not checkable. */
+export interface ExecutionCheckLine {
+  label: string;
+  ok: boolean | null;
+  note?: string;
+}
+
+export interface ExecutionCheck {
+  /** The Spark payment id checked against the wallet history. */
+  reference: string;
+  /** The matching wallet transfer, when present in this device's history. */
+  transfer: OrgTransfer | null;
+  /** true when every checkable claim held (uncheckable ones don't fail it). */
+  verified: boolean;
+  checks: ExecutionCheckLine[];
+}
+
+/**
+ * Matches the execution reference against this device's own wallet history
+ * and asserts amount/direction/status/payee. Returns null when there is
+ * nothing to check (no execution recorded). A Bitcoin-layer txid (vault
+ * spend) is surfaced as not-checkable — its receipt lives on-chain.
+ */
+export async function verifyPaymentExecution(
+  wallet: BreezSdk,
+  claims: PaymentExecutionClaims,
+): Promise<ExecutionCheck | null> {
+  const reference = (claims.executionReference ?? "").trim();
+  if (!reference) return null;
+
+  const transfers = await getOrgTransfers(wallet, 100);
+  let transfer = transfers.find((t) => t.id === reference) ?? null;
+  if (!transfer) {
+    // Older than the history window — the SDK can fetch a payment by id.
+    try {
+      const res = await wallet.getPayment({ paymentId: reference });
+      transfer = paymentToOrgTransfer(res.payment);
+    } catch {
+      transfer = null; // genuinely unknown to this wallet
+    }
+  }
+  const isBitcoinTxid = /^[0-9a-f]{64}$/i.test(reference);
+
+  const checks: ExecutionCheckLine[] = [];
+
+  if (transfer) {
+    checks.push({ label: "in your wallet history", ok: true });
+    checks.push({
+      label: "outgoing",
+      ok: transfer.direction === "OUTGOING",
+      note: transfer.direction,
+    });
+    checks.push(amountCheck(claims, transfer));
+    checks.push(statusCheck(transfer));
+    checks.push(payeeCheck(claims, transfer));
+  } else if (isBitcoinTxid) {
+    // Vault spends record a Bitcoin txid, not a Spark payment id — that
+    // receipt is verified on-chain (explorer), not against the wallet.
+    checks.push({
+      label: "on-chain transaction",
+      ok: null,
+      note: "Bitcoin-layer spend — verify via the explorer link",
+    });
+  } else {
+    checks.push({
+      label: "in your wallet history",
+      ok: false,
+      note: "not found — pending settlement, or a reference that isn't this wallet's",
+    });
+    checks.push({ label: "settled", ok: null, note: "no transfer to check yet" });
+  }
+
+  const verified = !checks.some((c) => c.ok === false);
+  return { reference, transfer, verified, checks };
+}
+
+function amountCheck(claims: PaymentExecutionClaims, transfer: OrgTransfer): ExecutionCheckLine {
+  const label = "amount matches the proposal";
+  if (claims.method === "usdb") {
+    if (claims.amountUsd == null) return { label, ok: null, note: "amount not recorded in the proposal" };
+    // Same units formula the sender used (sendUsdb) — equal by construction
+    // when the proposal's amount was honoured.
+    const expected = BigInt(Math.round(claims.amountUsd * 10 ** USDB_DECIMALS));
+    return { label, ok: transfer.amount === expected, note: formatUsdb(transfer.amount) };
+  }
+  if (claims.method === "lightning" && claims.amountSats == null) {
+    return { label, ok: null, note: "amount was fixed by the invoice itself" };
+  }
+  if (claims.amountSats == null) return { label, ok: null, note: "amount not recorded in the proposal" };
+  return {
+    label,
+    ok: transfer.amount === BigInt(Math.round(claims.amountSats)),
+    note: `${Number(transfer.amount).toLocaleString("en-US")} sats`,
+  };
+}
+
+function statusCheck(transfer: OrgTransfer): ExecutionCheckLine {
+  if (transfer.status === "completed") return { label: "settled", ok: true };
+  return {
+    label: "settled",
+    ok: false,
+    note: transfer.status === "pending" ? "still pending on the network" : `status: ${transfer.status}`,
+  };
+}
+
+function payeeCheck(claims: PaymentExecutionClaims, transfer: OrgTransfer): ExecutionCheckLine {
+  const label = "payee matches";
+  const expected = (claims.payee ?? "").trim();
+  if (!expected) return { label, ok: null, note: "no payee recorded in the proposal" };
+  if (!transfer.destination) {
+    // Spark-address and token transfers don't carry the destination in the
+    // payment record — the payment-id match is the receipt there.
+    return { label, ok: null, note: "not carried in the transfer record — matched by payment id" };
+  }
+  return {
+    label,
+    ok: transfer.destination.trim().toLowerCase() === expected.toLowerCase(),
+  };
 }

@@ -58,11 +58,51 @@ function LockedPayment({ method }: { method: PaymentMethod }) {
   );
 }
 
+function TransferHistory({ transfers }: { transfers: OrgTransfer[] }) {
+  return (
+    <div className="rounded-lg border border-border bg-bg-elev-1/50 overflow-hidden">
+      <div className="px-5 py-4 border-b border-border flex items-center justify-between">
+        <div className="font-medium flex items-center gap-2"><Receipt className="h-4 w-4 text-muted-foreground" /> Payment history</div>
+        <div className="text-[11px] font-mono text-muted-foreground">spark wallet transfers</div>
+      </div>
+      <div className="divide-y divide-border">
+        {transfers.length === 0 && (
+          <div className="px-5 py-6 text-sm text-muted-foreground">No transfers yet.</div>
+        )}
+        {transfers.slice(0, 15).map((t) => {
+          const isOut = t.direction === "OUTGOING";
+          return (
+            <div key={t.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-bg-elev-2/40 transition">
+              <div className={"h-8 w-8 rounded-full flex items-center justify-center " + (isOut ? "bg-primary/15 text-primary" : "bg-[var(--green)]/15 text-[var(--green)]")}>
+                {isOut ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-medium truncate">{t.type}</div>
+                <div className="text-[11px] text-muted-foreground font-mono truncate">
+                  {t.status} · {t.createdAt ? new Date(t.createdAt * 1000).toLocaleString() : t.id.slice(0, 16)}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-sm font-mono font-medium">{t.amount > 0n ? `${fmtSats(t.amount)} sats` : "—"}</div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 type Mode = "lightning" | "usdb" | "onchain";
 
 export function PaymentsPage() {
   const org = useOrg();
   const canManage = org.myRole === "admin";
+  // Payment history is viewable by every member of a council org: each
+  // member's device holds the wallet, so settlement is independently
+  // verifiable — no admin in that read path. Legacy orgs keep the
+  // admin-only unlock semantics (the wallet seed lives behind the unlock).
+  const canViewHistory = canManage || isCouncilOrg();
   const [balances, setBalances] = useState<OrgBalances | null>(null);
   const [transfers, setTransfers] = useState<OrgTransfer[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
@@ -117,24 +157,31 @@ export function PaymentsPage() {
   }, [selectedApproved?.id, mode]);
 
   const refresh = useCallback(async () => {
-    if (!canManage) return;
+    if (!canViewHistory) return;
     try {
       const wallet = await connectActiveOrgWallet();
       const [b, txs] = await Promise.all([
-        getOrgBalances(wallet),
+        canManage ? getOrgBalances(wallet) : Promise.resolve(null),
         getOrgTransfers(wallet).catch(() => []),
       ]);
       setBalances(b);
       setTransfers(txs);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      // A member of a locked treasury simply has no history to show yet —
+      // surface the failure only to admins, for whom it means action.
+      if (canManage) toast.error(e instanceof Error ? e.message : String(e));
     }
-  }, [canManage]);
+  }, [canViewHistory, canManage]);
 
   useEffect(() => {
     // Deferred to a microtask: state updates land outside the effect commit.
     if (org.walletReady) void Promise.resolve().then(refresh);
   }, [org.walletReady, refresh]);
+  // Council members: the wallet auto-unlocks on connect (they hold a
+  // share), so fetch the history even without an admin's unlock.
+  useEffect(() => {
+    if (!canManage && canViewHistory) void Promise.resolve().then(refresh);
+  }, [canManage, canViewHistory, refresh]);
 
   const unlock = async () => {
     if (!canManage) return;
@@ -393,6 +440,10 @@ export function PaymentsPage() {
         </div>
       )}
 
+      {!canManage && canViewHistory && transfers.length > 0 && (
+        <TransferHistory transfers={transfers} />
+      )}
+
       {org.dissolved && (
         <div className="rounded-lg border border-destructive/30 bg-destructive/[0.06] p-5 text-sm text-muted-foreground">
           <span className="text-destructive font-medium">This organization is dissolved.</span> No payments can be
@@ -567,36 +618,7 @@ export function PaymentsPage() {
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-bg-elev-1/50">
-            <div className="px-5 py-4 border-b border-border flex items-center justify-between">
-              <div className="font-medium flex items-center gap-2"><Receipt className="h-4 w-4 text-muted-foreground" /> Payment history</div>
-              <div className="text-[11px] font-mono text-muted-foreground">spark wallet transfers</div>
-            </div>
-            <div className="divide-y divide-border">
-              {transfers.length === 0 && (
-                <div className="px-5 py-6 text-sm text-muted-foreground">No transfers yet.</div>
-              )}
-              {transfers.slice(0, 15).map((t) => {
-                const isOut = t.direction === "OUTGOING";
-                return (
-                  <div key={t.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-bg-elev-2/40 transition">
-                    <div className={"h-8 w-8 rounded-full flex items-center justify-center " + (isOut ? "bg-primary/15 text-primary" : "bg-[var(--green)]/15 text-[var(--green)]")}>
-                      {isOut ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm font-medium truncate">{t.type}</div>
-                      <div className="text-[11px] text-muted-foreground font-mono truncate">
-                        {t.status} · {t.createdAt ? new Date(t.createdAt * 1000).toLocaleString() : t.id.slice(0, 16)}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-sm font-mono font-medium">{t.amount > 0n ? `${fmtSats(t.amount)} sats` : "—"}</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <TransferHistory transfers={transfers} />
         </>
       )}
     </div>

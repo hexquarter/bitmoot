@@ -3,11 +3,16 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
   Plus, Vote, CheckCircle2, Clock, Gavel, Send, FileSignature, ExternalLink,
-  Eye, X, Code2, RefreshCw, Shield, ArrowRight, MessageSquare, Flame,
+  Eye, X, Code2, RefreshCw, Shield, ArrowRight, MessageSquare, Flame, Minus,
 } from "lucide-react";
 import { useAuth } from "../../lib/auth";
 import { canPayDirectly, executeApprovedPayment } from "../../lib/autoPay";
 import { platformFeeDisplay } from "../../lib/fees";
+import { connectActiveOrgWallet } from "../../lib/council/session";
+import {
+  verifyPaymentExecution,
+  type ExecutionCheck,
+} from "../../lib/spark";
 import {
   canExecuteConfigChange, canExecuteFeedPost, castVote, configChangeSummary, createProposal, createVaultSpend, cosignVaultSpend,
   executeConfigChange, executeFeedPost, executeVaultSpend, getProposalDebugDetails, listVaultSignatures, proposeConfigChange,
@@ -57,6 +62,124 @@ function paymentSummary(proposal: ProposalView): string | null {
 }
 
 type Filter = "all" | "open" | "passed" | "executed";
+
+/* ── on-device receipt cross-check ───────────────────────────────────────
+ * "Was THIS approved request actually paid?" answered on-device: the
+ * execution event binds the proposal to a Spark payment id and every
+ * signer's device holds the org wallet, so each signer verifies the
+ * settlement against their own wallet history — amount, destination
+ * (when the record carries it), status — against what they approved.
+ * One wallet connect is shared across all rows via module-level caches. */
+
+let sharedWalletPromise: Promise<Awaited<ReturnType<typeof connectActiveOrgWallet>> | null> | null = null;
+let cachesOrgPubkey: string | null = null;
+/** Caches are per-org: the wallet and histories differ per organization. */
+function freshCachesForOrg(orgPubkey: string | null): void {
+  if (cachesOrgPubkey === orgPubkey) return;
+  sharedWalletPromise = null;
+  checkCache.clear();
+  cachesOrgPubkey = orgPubkey;
+}
+function orgWalletOnce(): Promise<Awaited<ReturnType<typeof connectActiveOrgWallet>> | null> {
+  if (!sharedWalletPromise) {
+    sharedWalletPromise = connectActiveOrgWallet().catch(() => null);
+  }
+  return sharedWalletPromise;
+}
+
+const checkCache = new Map<string, Promise<ExecutionCheck | null>>();
+function executionCheckFor(
+  wallet: Awaited<ReturnType<typeof connectActiveOrgWallet>>,
+  proposal: ProposalView,
+): Promise<ExecutionCheck | null> {
+  let cached = checkCache.get(proposal.id);
+  if (!cached) {
+    cached = verifyPaymentExecution(wallet, {
+      method: proposalPaymentMethod(proposal),
+      payee: proposal.payee ?? proposal.onchainAddress,
+      amountSats: proposal.amountSats,
+      amountUsd: proposal.amountUsd,
+      executionReference: proposal.execution?.reference ?? proposal.execution?.txid,
+    });
+    checkCache.set(proposal.id, cached);
+  }
+  return cached;
+}
+
+/**
+ * The ✓/✗ on a paid proposal. Renders nothing while loading, when the
+ * wallet can't connect on this device (legacy non-admin member), or when
+ * there is no execution to check. `compact` = the one-line list variant.
+ */
+function ExecutionCheckBadge({ proposal, compact = false }: { proposal: ProposalView; compact?: boolean }) {
+  const [check, setCheck] = useState<ExecutionCheck | null | "unavailable">(null);
+  const { orgPubkey } = useOrg();
+
+  useEffect(() => {
+    if (!proposal.executed || proposal.type !== "payment" || !proposal.execution) return;
+    freshCachesForOrg(orgPubkey);
+    let cancelled = false;
+    orgWalletOnce().then(async (wallet) => {
+      if (cancelled) return;
+      if (!wallet) {
+        setCheck("unavailable");
+        return;
+      }
+      const result = await executionCheckFor(wallet, proposal);
+      if (!cancelled) setCheck(result);
+    }).catch(() => {
+      if (!cancelled) setCheck("unavailable");
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposal.executed, proposal.type, proposal.execution?.txid, proposal.execution?.reference, orgPubkey]);
+
+  if (check === null || check === "unavailable") return null;
+  if (check.verified) {
+    return (
+      <span className="text-[10px] font-mono text-[var(--green)] inline-flex items-center gap-1">
+        <CheckCircle2 className="h-3 w-3" /> verified on your wallet
+      </span>
+    );
+  }
+  const failed = check.checks.filter((c) => c.ok === false);
+  if (compact) {
+    return (
+      <span className="text-[10px] font-mono text-destructive inline-flex items-center gap-1" title={failed.map((f) => `${f.label}: ${f.note ?? "mismatch"}`).join("; ")}>
+        <X className="h-3 w-3" /> not confirmed on your wallet
+      </span>
+    );
+  }
+  return (
+    <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/[0.06] px-3 py-2.5">
+      <div className="text-[11px] font-medium text-destructive flex items-center gap-1.5">
+        <X className="h-3.5 w-3.5" /> Not confirmed on your wallet
+      </div>
+      <div className="mt-1.5 space-y-1">
+        {check.checks.map((c) => (
+          <div key={c.label} className="text-[10px] font-mono text-muted-foreground flex items-start gap-1.5">
+            {c.ok === true ? (
+              <CheckCircle2 className="h-3 w-3 mt-px text-[var(--green)] shrink-0" />
+            ) : c.ok === false ? (
+              <X className="h-3 w-3 mt-px text-destructive shrink-0" />
+            ) : (
+              <Minus className="h-3 w-3 mt-px shrink-0" />
+            )}
+            <span>
+              {c.label}
+              {c.note ? <span className="text-muted-foreground-2"> — {c.note}</span> : null}
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className="mt-1.5 text-[10px] text-muted-foreground">
+        Checked against this device's own wallet history — no one else needs to be online.
+      </div>
+    </div>
+  );
+}
 
 function NewProposal({ onDone }: { onDone: () => void }) {
   const org = useOrg();
@@ -1060,6 +1183,10 @@ function ProposalReviewDialog({ proposal, onClose }: { proposal: ProposalView; o
             </div>
           )}
 
+          {proposal.executed && proposal.type === "payment" && proposal.execution && (
+            <ExecutionCheckBadge proposal={proposal} />
+          )}
+
           {proposal.executed && proposal.type === "feedPost" && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--blue)]/30 bg-[var(--blue)]/10 px-4 py-3">
               <div className="flex min-w-0 items-center gap-2 text-sm">
@@ -1372,6 +1499,7 @@ export function ProposalsPage() {
                       <span className="font-mono text-[10px] text-muted-foreground-2">
                         paid · {(p.execution.reference ?? p.execution.txid).slice(0, 16)}…
                       </span>
+                      {p.type === "payment" && <ExecutionCheckBadge proposal={p} compact />}
                       {isOnchainVault && (
                         <a
                           href={`${explorerUiBase()}/tx/${p.execution.txid}`}
