@@ -189,9 +189,6 @@ function watchRound(round: Round): void {
               console.error(`[coordinator] got 30084: parsed=${message ? message.kind : "no"} round=${roundNow ?? "?"} want=${round.wireRoundId.slice(-12)}`);
             }
             if (!message || message.roundId !== round.wireRoundId) return;
-            if (process.env.COORDINATOR_TRACE) {
-              console.error(`[coordinator] accept ${message.kind} from=${message.from} announces=${round.announces.size} partials=${round.partials.size}`);
-            }
             if (message.kind === "announce") round.announces.set(message.from, hexToBytes(message.R));
             if (message.kind === "partial") {
               round.partials.set(message.from, message.sigma);

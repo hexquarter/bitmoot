@@ -244,9 +244,91 @@ const PAGES: DocPage[] = [
 
   /* ---------------------------------------------------------------- */
   {
+    slug: "pricing",
+    group: "GETTING STARTED",
+    n: "03",
+    title: "Pricing",
+    lede: "Free to join, govern and hold — forever. A tiered fee in bitcoin when money moves. No subscription, no seats, no custody, no invoice you didn't sign a proposal for.",
+    sections: [
+      {
+        id: "the-fee",
+        title: "The protocol fee",
+        body: (
+          <>
+            <table className={tableCls}>
+              <thead>
+                <tr><th>Payment size</th><th>Fee</th><th>Example</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Under 1 BTC</td><td><b>1%</b></td><td>a 400k-sat lightning payout → 4,000 sats</td></tr>
+                <tr><td>1 BTC and up</td><td><b>0.3%</b></td><td>a 2 BTC transfer → 600k sats</td></tr>
+                <tr><td>Any size — hard cap</td><td><b>≤ 1M sats</b></td><td>a 100 BTC vault sweep → 1M sats (0.01 BTC), not 0.3 BTC</td></tr>
+              </tbody>
+            </table>
+            <p>
+              The fee is computed identically on every member device, <b>shown on the proposal before the vote</b>, and re-checked by every member during the quorum round — a proposal whose fee doesn't match its own arithmetic fails verification. It's paid in bitcoin (or the USDB equivalent) from the org's own wallet, at the moment the payment settles.
+            </p>
+            <p>
+              The tier is the incentive made explicit: the more you move per payment, the less each sat costs to move. Day-to-day payments pay 1% — still a third of what a payment processor takes — and vault-scale transfers drop to the standard DEX taker rate.
+            </p>
+          </>
+        ),
+      },
+      {
+        id: "what-is-free",
+        title: "What's free",
+        body: (
+          <ul className="ml-5 list-disc space-y-1.5">
+            <li><b>The protocol</b> — every event kind, every round, the whole Nostr governance layer.</li>
+            <li><b>Governance</b> — proposals, encrypted votes, the org feed, membership, policy. Unlimited.</li>
+            <li><b>Holding</b> — a treasury that sits still pays nothing. Zero AUM fees, zero storage fees.</li>
+            <li><b>Self-hosting</b> — run the relay, coordinator and operators yourself and the hosted path never enters your life. The fee is identical either way, because it's computed on-device.</li>
+            <li><b>Leaving</b> — your council can rotate keyshares away from the hosted coordinator unilaterally, any time. No permission needed.</li>
+          </ul>
+        ),
+      },
+      {
+        id: "the-market",
+        title: "How that compares",
+        body: (
+          <>
+            <table className={tableCls}>
+              <thead>
+                <tr><th>Alternative</th><th>Their price</th><th>BitMoot's equivalent</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Payment processor (PayPal US)</td><td className="font-mono">2.99% + $0.49</td><td>1% under 1 BTC, 0.3% above, 1M-sat cap</td></tr>
+                <tr><td>DEX swap (Uniswap standard pools)</td><td className="font-mono">0.3% + gas + slippage</td><td>0.3% tiered — no gas, no slippage, capped</td></tr>
+                <tr><td>Multisig platform (Safe Pro)</td><td className="font-mono">€189/mo</td><td>no platform fee</td></tr>
+                <tr><td>Key-holding service (Casa Business)</td><td className="font-mono">$2,750/yr</td><td>no subscription</td></tr>
+                <tr><td>Vault service (Unchained)</td><td className="font-mono">$250/yr per vault</td><td>free (self-custodial, M-of-N)</td></tr>
+                <tr><td>Enterprise transfer fee (Ledger)</td><td className="font-mono">0.05% capped $5,000</td><td>capped at 1M sats (~$500) — 10x tighter</td></tr>
+                <tr><td>Governance WaaS (enterprise)</td><td className="font-mono">$6.6k–110k/yr</td><td>the fee on movement only</td></tr>
+              </tbody>
+            </table>
+            <p>
+              The pattern across the market: platforms charge rent for <em>holding your own keys</em>. BitMoot charges for one thing only — moving money through the committee — and the charge is capped so deep storage never becomes a toll booth.
+            </p>
+          </>
+        ),
+      },
+      {
+        id: "founding-councils",
+        title: "Founding councils",
+        body: (
+          <p>
+            An org's first council runs on the same terms as everyone else — protocol fee only, in sats, no recurring anything. Founding members keep a direct line to the protocol's development and governance. We don't discount the fee: it applies equally to every org, including ours.
+          </p>
+        ),
+      },
+    ],
+  },
+
+  /* ---------------------------------------------------------------- */
+  {
     slug: "identity",
     group: "PROTOCOL",
-    n: "03",
+    n: "04",
     title: "Identity",
     lede: "A member's Nostr key is their identity; a signature is a vote, a share, a payment. The org is a separate key held by a threshold.",
     sections: [
@@ -287,7 +369,7 @@ const PAGES: DocPage[] = [
   {
     slug: "governance",
     group: "PROTOCOL",
-    n: "04",
+    n: "05",
     title: "Governance",
     lede: "Proposals, encrypted votes, execution records — an appendable public record that any relay can hold and no one can rewrite.",
     sections: [
@@ -326,7 +408,7 @@ const PAGES: DocPage[] = [
   {
     slug: "council-wallet",
     group: "PROTOCOL",
-    n: "05",
+    n: "06",
     title: "The council wallet",
     lede: "M-of-N on everything: the identity key, spending thresholds, and the operational wallet's day-to-day movement.",
     sections: [
@@ -372,7 +454,7 @@ const PAGES: DocPage[] = [
   {
     slug: "dkg-ceremony",
     group: "PROTOCOL",
-    n: "06",
+    n: "07",
     title: "The DKG ceremony",
     lede: "How M members mint a shared identity key in one round — with no dealer, no trusted party, and no point where the key exists.",
     sections: [
@@ -411,7 +493,7 @@ const PAGES: DocPage[] = [
   {
     slug: "threshold-crypto",
     group: "CRYPTOGRAPHY",
-    n: "08",
+    n: "09",
     title: "Threshold cryptography",
     lede: "Threshold ECDSA for identity rounds, FROST for Schnorr, ECIES chains for claim secrets — partials combine, keys never do.",
     sections: [
@@ -467,7 +549,7 @@ const PAGES: DocPage[] = [
   {
     slug: "coordinator",
     group: "OPERATIONS",
-    n: "09",
+    n: "11",
     title: "The coordinator",
     lede: "A hosted round-combiner you can self-host in five minutes — it opens rounds, watches Nostr, sums partials, and learns nothing.",
     sections: [
@@ -536,7 +618,7 @@ const PAGES: DocPage[] = [
   {
     slug: "nostr-protocol",
     group: "PROTOCOL",
-    n: "07",
+    n: "08",
     title: "The Nostr layer",
     lede: "Every event kind the protocol uses, what signs it, what's encrypted, and what the relays are allowed to know.",
     sections: [
@@ -587,7 +669,7 @@ const PAGES: DocPage[] = [
   {
     slug: "payments",
     group: "OPERATIONS",
-    n: "10",
+    n: "12",
     title: "Payments",
     lede: "From proposal to settled transfer: quorum verification, committee signing, spark speed, and the capped protocol fee at every step.",
     sections: [
@@ -619,7 +701,7 @@ const PAGES: DocPage[] = [
   {
     slug: "self-hosting",
     group: "ADVANCED",
-    n: "11",
+    n: "13",
     title: "Self-hosting",
     lede: "The hosted service is optional by design: run the relay, coordinator, bitcoind, electrs and a Spark operator cluster yourself — the fee doesn't change, and neither does the protocol.",
     sections: [
@@ -695,7 +777,7 @@ NODE_TLS_REJECT_UNAUTHORIZED=0 LOCAL_STACK=1 npx tsx scripts/council-regtest-dkg
   {
     slug: "threat-model",
     group: "CRYPTOGRAPHY",
-    n: "12",
+    n: "10",
     title: "Threat model",
     lede: "What the committee model guarantees, what it deliberately does not yet, and where the roadmap hardens further.",
     sections: [

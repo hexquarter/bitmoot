@@ -375,7 +375,7 @@ export function Index() {
         <div className="border-t border-rule max-[800px]:mt-[50px]">
           {[
             ["What does BitMoot cost?",
-              "Joining, governing and holding are free. Moving money carries a tiered protocol fee: 1% on payments under a bitcoin, 0.3% — the standard DEX taker fee — on a bitcoin and up, always capped at 1M sats (~0.01 BTC) so vault-scale withdrawals exit for less than any exchange charges. Paid in bitcoin or USDB from the org's own wallet. Every proposal shows the fee before the vote — a council approves both the payment and the fee, in the open."],
+              "Joining, governing and holding are free. Moving money carries a tiered protocol fee: 1% on payments under a bitcoin, 0.3% — the standard DEX taker fee — on a bitcoin and up, always capped at 1M sats (~0.01 BTC) so vault-scale withdrawals exit for less than any exchange charges. Paid in bitcoin or USDB from the org's own wallet. Every proposal shows the fee before the vote — a council approves both the payment and the fee, in the open. Full breakdown and market comparison in the pricing docs."],
             ["Why a fee if the software is open?",
               "Because coordinating a live council costs real resources: relays, quorum rounds, maintenance and support. The fee is only charged when your organization moves money — if nothing moves, you pay nothing."],
             ["Subscriptions? Seats? Custody?",
