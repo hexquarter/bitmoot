@@ -23,7 +23,21 @@ export interface Settings {
 
 const KEY = "bitmoot.settings.v1";
 
+/**
+ * Hosted relay first — it accepts the application-specific kinds and is the
+ * durable home for org history. Public relays are backups only: most reject
+ * or prune custom kinds, so they serve standard-kinded data (profiles,
+ * encrypted payload envelopes) rather than the org record.
+ */
 export const DEFAULT_RELAYS = [
+  "wss://relay.bitmoot.xyz",
+  "wss://relay.damus.io",
+  "wss://nos.lol",
+];
+
+/** The pre-hosted-relay defaults; clients still on this exact list are
+ *  migrated up (their choice predates relay.bitmoot.xyz existing). */
+const V1_DEFAULT_RELAYS = [
   "wss://relay.damus.io",
   "wss://nos.lol",
   "wss://relay.primal.net",
@@ -43,11 +57,17 @@ function load(): Settings {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { ...DEFAULTS };
     const parsed = JSON.parse(raw) as Partial<Settings>;
+    // A saved list identical to the old public-only defaults predates the
+    // hosted relay — migrate it wholesale. Any custom list is respected.
+    const savedRelays =
+      Array.isArray(parsed.relays) && parsed.relays.length
+        ? JSON.stringify(parsed.relays) === JSON.stringify(V1_DEFAULT_RELAYS)
+          ? [...DEFAULT_RELAYS]
+          : parsed.relays.filter((r) => typeof r === "string")
+        : [...DEFAULT_RELAYS];
     const settings: Settings = {
       network: parsed.network === "REGTEST" ? "REGTEST" : "MAINNET",
-      relays: Array.isArray(parsed.relays) && parsed.relays.length
-        ? parsed.relays.filter((r) => typeof r === "string")
-        : [...DEFAULT_RELAYS],
+      relays: savedRelays,
       blossomServers: Array.isArray(parsed.blossomServers)
         ? parsed.blossomServers.filter((r) => typeof r === "string" && r.length)
         : [...DEFAULT_BLOSSOM_SERVERS],
