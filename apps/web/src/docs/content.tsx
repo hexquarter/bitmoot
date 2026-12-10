@@ -752,6 +752,10 @@ const PAGES: DocPage[] = [
 # + shuffled delivery-order chaos)
 npx tsx scripts/threshold-ecdsa-test.ts
 
+# async council rounds over a relay: member B contributes after coming
+# online — no simultaneity (needs \`yarn relay\`)
+npx tsx scripts/async-round-test.ts
+
 # the coordinator, live (positive + negative)
 npx tsx scripts/coordinator-e2e.ts
 

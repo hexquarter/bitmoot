@@ -222,3 +222,36 @@ can withhold, never forge. That is why availability engineering (phases 2–3)
 is where the effort goes.
 
 ---
+
+## 10. Async council rounds — the non-interactive model
+
+Council wallet rounds are **asynchronous by design**: a payment (or any
+wallet operation) opens a persistent round on the relays, and members
+contribute partial signatures **whenever they next come online** — hours or
+days later. No two members are ever required to be online simultaneously.
+
+**How it works:**
+
+1. On unlock, each device publishes a stock of fresh FROST nonce
+   **commitments** (public) and keeps the secret nonces on-device
+   (single-use — consumption is permanent, the stock tops up automatically).
+2. The initiator publishes a persistent round request: message digest +
+   governance context (the passed proposal) + one bound commitment per
+   member, chosen so the aggregate nonce point has even y (public math).
+   The request's d-tag is derived from the payment context, so a retry
+   RESUMES the same round instead of forking a second one.
+3. Member devices verify the round against their own governance state
+   (the passed proposal — amount, payee, method), then publish their
+   partial signature in plaintext: **any** council device can finalize, so
+   rounds outlive the initiator.
+4. The first device to observe M valid partials combines and executes;
+   unconsumed rounds expire after 7 days. Pending payments show the
+   collected count ("1/2 partials — waiting for the remaining member").
+
+**Security invariants:** nonce commitments are strictly single-use (double
+use leaks a share — consumption is enforced on-device and the relay
+transcript orders bindings); every member verifies governance independently
+before contributing; no key ever exists in one place; partial signatures
+are public but reveal nothing individually.
+
+---
