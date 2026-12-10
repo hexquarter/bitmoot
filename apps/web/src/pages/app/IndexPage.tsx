@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { ArrowRight, Building2, Plus, Send, ShieldCheck, Users, Vote } from "lucide-react";
 import { useAuth } from "../../lib/auth";
 import { Gavel, KeyRound, MessageSquare, UserPlus, type LucideIcon } from "lucide-react";
-import { createOrg, joinOrg, npubToHex, shortNpub, useOrg } from "../../lib/org";
+import { createOrg, joinOrg, npubToHex, shortNpub, useOrg, type OrgState } from "../../lib/org";
 import { switchOrg, useMyOrgs } from "../../lib/orgs";
 import { profileLabel, profileSubtitle, useProfile, useProfiles } from "../../lib/profile";
 import { useSettings } from "../../lib/settings";
@@ -77,6 +77,121 @@ function CreatedOrgCard({ onDone, walletMode }: { onDone: () => void; walletMode
 
 /** First-run onboarding and the list of orgs found for this Nostr identity. */
 /** Org list + create/join forms — used on the onboarding page and the dashboard. */
+
+/**
+ * "Action needed" — the top-of-home block that answers "what do I do now?".
+ * Derived per signing key from live org state: publish signer key, vote,
+ * sync the vault, execute passed payments, review join requests. When
+ * nothing is pending it shows a muted caught-up state, so the page never
+ * leaves a member wondering.
+ */
+function HomeActions({ org, myPubkey }: { org: OrgState; myPubkey?: string }) {
+  const canManage = org.myRole === "admin";
+  const myMember = myPubkey ? org.members.find((m) => m.pubkey === myPubkey) : undefined;
+  const myKeyPublished = Boolean(myMember?.vaultXOnly);
+  const config = org.config;
+  const vaultIncomplete = !org.vaultComplete && (config?.vaultSigners?.length ?? 0) > 0;
+  const needsMyVote = org.proposals.filter(
+    (p) => !p.executed && !p.passed && !p.votes.some((v) => v.author === myPubkey),
+  );
+  const passedPayments = org.proposals.filter((p) => p.type === "payment" && p.passed && !p.executed);
+  // Keys published by other members that the vault config doesn't include
+  // yet — syncing the config pulls them in (council action).
+  const unSyncedKeys = canManage && config
+    ? org.members.filter(
+        (m) => m.pubkey !== myPubkey && m.vaultXOnly && !config.vaultSigners.includes(m.vaultXOnly),
+      ).length
+    : 0;
+
+  const actions: { icon: LucideIcon; title: string; detail?: string; to: string; cta: string }[] = [];
+  if (vaultIncomplete && !myKeyPublished) {
+    actions.push({
+      icon: KeyRound,
+      title: "Publish your signer key",
+      detail: "The on-chain vault is waiting for member signer keys — deposits to the vault address are not withdrawable until the threshold is met.",
+      to: "/app/members",
+      cta: "Publish key",
+    });
+  }
+  if (unSyncedKeys > 0) {
+    actions.push({
+      icon: ShieldCheck,
+      title: `Sync vault signers (${unSyncedKeys} new key${unSyncedKeys === 1 ? "" : "s"} published)`,
+      detail: "Members published signer keys that are not in the vault config yet — sync to pull them in.",
+      to: "/app/members",
+      cta: "Sync vault",
+    });
+  }
+  if (needsMyVote.length > 0) {
+    const titles = needsMyVote.slice(0, 2).map((p) => p.title);
+    actions.push({
+      icon: Vote,
+      title: `Vote on ${needsMyVote.length} open proposal${needsMyVote.length === 1 ? "" : "s"}`,
+      detail: titles.length ? titles.join(" · ") : undefined,
+      to: "/app/proposals",
+      cta: "Vote now",
+    });
+  }
+  if (canManage && passedPayments.length > 0) {
+    actions.push({
+      icon: Send,
+      title: `Execute ${passedPayments.length} passed payment${passedPayments.length === 1 ? "" : "s"}`,
+      detail: "Approved by the council — the payment form is unlocked on the payments page.",
+      to: "/app/payments",
+      cta: "Review payments",
+    });
+  }
+  if (canManage && org.joinRequests.length > 0) {
+    actions.push({
+      icon: UserPlus,
+      title: `Review ${org.joinRequests.length} join request${org.joinRequests.length === 1 ? "" : "s"}`,
+      to: "/app/members",
+      cta: "Review requests",
+    });
+  }
+
+  if (actions.length === 0) {
+    return (
+      <Card className="p-4 flex items-center gap-3 text-sm text-muted-foreground">
+        <ShieldCheck className="h-4 w-4 text-[var(--green)] shrink-0" />
+        All caught up — nothing needs your attention right now.
+      </Card>
+    );
+  }
+
+  return (
+    <Card className="overflow-hidden border-primary/40 bg-primary-dim/20">
+      <div className="px-5 py-3.5 border-b border-border flex items-center gap-2">
+        <span className="font-mono text-[11px] uppercase tracking-wider text-primary">Action needed</span>
+        <span className="h-4 w-px bg-border" />
+        <span className="text-xs text-muted-foreground">what to do next in {org.config?.name ?? "this org"}</span>
+      </div>
+      <div className="divide-y divide-border">
+        {actions.map((action) => (
+          <Link
+            key={action.title}
+            to={action.to}
+            className="flex items-center gap-3.5 px-5 py-3.5 transition hover:bg-bg-elev-2/40"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary-dim text-primary">
+              <action.icon className="h-4 w-4" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium">{action.title}</span>
+              {action.detail && (
+                <span className="mt-0.5 block text-xs text-muted-foreground">{action.detail}</span>
+              )}
+            </span>
+            <span className="shrink-0 inline-flex items-center gap-1 text-xs font-mono text-primary">
+              {action.cta} <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 function OrgSetupPanel({ onCreated }: { onCreated: (mode: "standard" | "dkg") => void }) {
   const { orgs, loading, reload } = useMyOrgs();
   const settings = useSettings();
@@ -438,6 +553,8 @@ export function AppIndexPage() {
           </Badge>
         }
       />
+
+      <HomeActions org={org} myPubkey={signer?.pubkey} />
 
       <OrgWalletNote org={org} compact />
 
