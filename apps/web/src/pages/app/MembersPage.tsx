@@ -4,7 +4,7 @@ import { Key, Crown, UserPlus, RefreshCw, Users, Lock, ShieldCheck, Unlock, IdCa
 import {
   proposeConfigChange, approveMember, publishVaultSigner, shortNpub, syncVaultSigners, treasurySeed, useOrg,
 } from "../../lib/org";
-import { configChangeSummary } from "../../lib/org";
+import { useAuth } from "../../lib/auth";
 import { profileLabel, profileSubtitle, useProfiles } from "../../lib/profile";
 import { Avatar } from "../../components/ui";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
@@ -15,6 +15,7 @@ function shortXOnly(x: string): string {
 
 export function MembersPage() {
   const org = useOrg();
+  const myPubkey = useAuth().signer?.pubkey;
   const canManage = org.myRole === "admin";
   const [busy, setBusy] = useState<string | null>(null);
   const seedUnlocked = Boolean(treasurySeed());
@@ -227,7 +228,17 @@ export function MembersPage() {
                   {m.vaultXOnly ? shortXOnly(m.vaultXOnly) : "— not published —"}
                   {canManage && !m.vaultXOnly && (
                     <div className="mt-1 font-sans">
-                      {keyEditor?.pubkey === m.pubkey ? (
+                      {m.pubkey === myPubkey ? (
+                        // The signer key is derived on THIS device — retrieve
+                        // and publish it, no paste needed.
+                        <button
+                          onClick={publish}
+                          disabled={busy === "publish"}
+                          className="text-[10px] text-primary hover:underline disabled:opacity-50"
+                        >
+                          {busy === "publish" ? "Publishing…" : "Publish my signer key"}
+                        </button>
+                      ) : keyEditor?.pubkey === m.pubkey ? (
                         <div className="flex gap-1.5 flex-wrap items-center">
                           <input
                             value={keyEditor.value}
@@ -252,11 +263,14 @@ export function MembersPage() {
                           </button>
                         </div>
                       ) : (
+                        // Another member's key is generated on THEIR device —
+                        // it can only be added here if they shared it out-of-band.
                         <button
                           onClick={() => setKeyEditor({ pubkey: m.pubkey, value: "" })}
+                          title="This member's key lives on their device. Use this only if they shared their x-only key with you out-of-band — otherwise ask them to publish it from their own account."
                           className="text-[10px] text-primary hover:underline"
                         >
-                          + Add signer key
+                          + Add key shared by member
                         </button>
                       )}
                     </div>
