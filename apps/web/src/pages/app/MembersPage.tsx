@@ -2,7 +2,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Key, Crown, UserPlus, RefreshCw, Users, Lock, ShieldCheck, Unlock, IdCard } from "lucide-react";
 import {
-  proposeConfigChange, approveMember, publishVaultSigner, shortNpub, syncVaultSigners, treasurySeed, useOrg,
+  proposeConfigChange, approveMember, publishVaultSigner, shortNpub, syncVaultSigners, treasurySeed, unlockTreasury, useOrg,
 } from "../../lib/org";
 import { useAuth } from "../../lib/auth";
 import { profileLabel, profileSubtitle, useProfiles } from "../../lib/profile";
@@ -74,7 +74,17 @@ export function MembersPage() {
 
   const publish = () => run("publish", "Vault signer key published", publishVaultSigner);
 
-  const sync = () => run("sync", "Vault signers synced", syncVaultSigners);
+  // Sync re-publishes the org config, which is signed by the ORG key —
+  // derived from the treasury seed. If the treasury is locked, unlock it
+  // first (decrypts this member's wallet share, same as the treasury page's
+  // unlock button) so the click always completes the job.
+  const sync = () =>
+    run("sync", "Vault signers synced", async () => {
+      if (!treasurySeed()) {
+        await unlockTreasury();
+      }
+      await syncVaultSigners();
+    });
 
   return (
     <div className="space-y-6 max-w-7xl">
@@ -96,11 +106,11 @@ export function MembersPage() {
             </button>
             <button
               onClick={sync}
-              disabled={busy === "sync" || !seedUnlocked}
-              title={seedUnlocked ? undefined : "Unlock the treasury (org key) to re-publish the config"}
+              disabled={busy === "sync"}
+              title={seedUnlocked ? "Sync the vault config from members' published signer keys" : "Unlocks the treasury first (your wallet share), then syncs"}
               className="h-10 px-4 rounded-md border border-border bg-bg-elev-2/50 text-sm flex items-center gap-2 hover:border-border-bright transition disabled:opacity-50"
             >
-              <RefreshCw className={"h-4 w-4 " + (busy === "sync" ? "animate-spin" : "")} /> Sync vault signers
+              <RefreshCw className={"h-4 w-4 " + (busy === "sync" ? "animate-spin" : "")} /> {busy === "sync" ? "Syncing…" : "Sync vault signers"}
             </button>
           </div>
         ) : (
@@ -290,12 +300,8 @@ export function MembersPage() {
                     // An admin can fix this themselves: the sync is one click.
                     <button
                       onClick={sync}
-                      disabled={busy === "sync" || !seedUnlocked}
-                      title={
-                        seedUnlocked
-                          ? "Key published but not in the vault config yet — click to sync it in"
-                          : "Unlock the treasury (org key) to re-publish the config"
-                      }
+                      disabled={busy === "sync"}
+                      title="Key published but not in the vault config yet — unlocks the treasury if needed, then syncs it in"
                       className="text-[10px] font-mono uppercase tracking-wider px-2 py-1 rounded border border-[var(--yellow)]/40 text-[var(--yellow)] hover:border-[var(--yellow)] transition disabled:opacity-50 flex items-center gap-1"
                     >
                       <RefreshCw className={"h-2.5 w-2.5 " + (busy === "sync" ? "animate-spin" : "")} />
