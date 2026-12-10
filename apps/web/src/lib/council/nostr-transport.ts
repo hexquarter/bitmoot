@@ -681,6 +681,83 @@ export function startCouncilMemberListener(
    *  blocks the event loop for ~450ms, which must not happen mid-round). */
   const paillierKeys = new Map<string, Promise<PaillierKeyPair>>();
 
+  // ─── FROST nonce pre-commitment stock ──────────────────────────────────
+  // Asynchronous rounds: each member publishes FRESH nonce COMMITMENTS
+  // (public) whenever they unlock, keeping the secret nonces on-device.
+  // A round initiator then binds pre-published commitments to its request
+  // instead of waiting for members to be online — members contribute
+  // partials whenever they next appear. Single-use is enforced in phase
+  // two: a commitment bound by two requests is refused by every honest
+  // member (the relay transcript orders the binding by created_at).
+  const PRECOMMIT_STORE = "bitmoot.frostprecommit";
+  const PRECOMMIT_STOCK = 4;
+  interface PrecommitSecret {
+    id: string;
+    d: string;
+    e: string;
+    hiding: string;
+    binding: string;
+    createdAt: number;
+    generation: number;
+  }
+
+  const loadPrecommitSecrets = (): PrecommitSecret[] => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PRECOMMIT_STORE) ?? "[]") as PrecommitSecret[];
+      return Array.isArray(raw) ? raw : [];
+    } catch {
+      return [];
+    }
+  };
+  const savePrecommitSecrets = (sets: PrecommitSecret[]): void => {
+    try {
+      localStorage.setItem(PRECOMMIT_STORE, JSON.stringify(sets));
+    } catch {
+      /* storage unavailable (test harness) — precommits stay in-memory */
+    }
+  };
+  const hex = (b: Uint8Array): string => Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
+
+  /** Publishes the public half of every unused secret nonce, topping the
+   *  stock up to PRECOMMIT_STOCK. Secret nonces never leave the device. */
+  const refreshPrecommitStock = async (): Promise<void> => {
+    try {
+      const generation = currentState().generation;
+      const secrets = loadPrecommitSecrets().filter((s) => s.generation === generation);
+      while (secrets.length < PRECOMMIT_STOCK) {
+        const nonce = identityNonces();
+        secrets.push({
+          id: crypto.randomUUID(),
+          d: hex(nonce.d),
+          e: hex(nonce.e),
+          hiding: hex(nonce.commitment.hiding),
+          binding: hex(nonce.commitment.binding),
+          createdAt: Math.floor(Date.now() / 1000),
+          generation,
+        });
+      }
+      // Prune other generations and overflow beyond the stock.
+      const kept = secrets.slice(0, PRECOMMIT_STOCK);
+      savePrecommitSecrets(kept);
+      const event = await member.signer.signEvent({
+        kind: Kind.CouncilRequest,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [["d", "precommit"]],
+        content: JSON.stringify({
+          v: 1,
+          op: "identity_precommit",
+          generation,
+          sets: kept.map(({ id, hiding, binding, createdAt }) => ({ id, hiding, binding, createdAt })),
+        }),
+      });
+      await publishViaDevicePool(event);
+      console.info(`[listener ${member.signer.pubkey.slice(0, 8)}] precommit stock: ${kept.length} sets published`);
+    } catch (error) {
+      console.info(`[listener ${member.signer.pubkey.slice(0, 8)}] precommit refresh failed: ${String(error).slice(0, 120)}`);
+    }
+  };
+  void refreshPrecommitStock();
+
 
   // NOTE: two separate single-filter subscriptions. nostr-tools' subscribe
   // path wraps a filters ARRAY into a nested array on the wire
@@ -884,7 +961,7 @@ export function startCouncilMemberListener(
       return;
     }
     const roundId = message.roundId;
-    let party = ecdsaParties.get(roundId);
+    const party = ecdsaParties.get(roundId);
     if (process.env.ECDSA_DEBUG) {
       console.log(`[listener ${member.signer.pubkey.slice(0, 6)}] ${message.kind} from=${message.from} to=${"to" in message ? message.to : "-"} party=${party ? party.index : "none"}`);
     }
