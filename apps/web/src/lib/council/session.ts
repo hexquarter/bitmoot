@@ -574,12 +574,18 @@ export async function fetchCouncilState(
   signerPubkey: string,
   orgPubkey: string,
 ): Promise<CouncilState | null> {
+  // Org-scoped: configs of OTHER councils share the same `d` tag on the
+  // public relays — without the `#a` filter the newest org's config would
+  // win by createdAt and this org would unlock against the wrong council.
   const events = await query(
-    { kinds: [Kind.CouncilConfig], "#d": [CONFIG_D] },
+    { kinds: [Kind.CouncilConfig], "#d": [CONFIG_D], "#a": [`30078:${orgPubkey}:bitmoot`] },
     6_000,
   );
   const parsed = events
     .map((event) => {
+      // Belt and braces: relays that don't index `a` still return foreign
+      // configs — drop them here.
+      if (event.tags.find((t) => t[0] === "a")?.[1] !== `30078:${orgPubkey}:bitmoot`) return null;
       try {
         const state = JSON.parse(event.content) as CouncilState;
         return state?.threshold && state.members?.length ? { state, event } : null;
@@ -1241,6 +1247,9 @@ export async function connectActiveOrgWallet(
   const transport = councilTransportFor(signer, state);
   const { CommitteeSparkSigner } = await import("./signer.ts");
   const { createCouncilBreezSigner } = await import("./breez-signer.ts");
+  onProgress?.(
+    `Connecting the wallet — the Spark handshake opens a council round: ${state.threshold} of ${state.members.length} members must have the app open`,
+  );
 
   const identityPubkey = unhex(state.identityPubkey ?? "");
   const participants = new Map<number, Uint8Array>();
