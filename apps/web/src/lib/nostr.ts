@@ -240,20 +240,15 @@ export async function publishTo(
   }
 }
 
-/** How long the hosted-relay stage waits before declaring it "has nothing"
- *  and consulting the fallback relays. strfry answers its EOSE in tens of
- *  milliseconds (local LMDB scan), so this only binds when the hosted relay
- *  is down or the result set is genuinely empty there. */
-const HOSTED_FIRST_WAIT_MS = 1500;
-
 /**
  * Query relays for events matching a filter (deduplicated), HOSTED-FIRST.
- * The common case is one fast round trip to relay.bitmoot.xyz: the query
- * resolves as soon as its EOSE arrives, instead of waiting for the
- * slowest public relay in a fan-out. The fallback relays are consulted
- * only when the hosted relay is unreachable or yields nothing — which
- * also covers events that predate the hosted relay and standard-kinded
- * data the wider network holds.
+ * Both stages run CONCURRENTLY: the hosted relay resolves at its EOSE
+ * (tens of ms — local LMDB scan) and its result WINS when it has data —
+ * the fallback stage is abandoned mid-flight (its subscription
+ * self-closes on EOSE). The fallback is waited on only when the hosted
+ * relay is unreachable or genuinely yields nothing — events that predate
+ * it and standard-kinded data on the wider network. Either way the cost
+ * is one round trip, never staged-sequential.
  */
 export async function query(filter: Filter, maxWait?: number, relayUrls: string[] = relays()): Promise<Event[]> {
   const hostedIdx = relayUrls.indexOf(HOSTED_RELAY);
@@ -261,16 +256,15 @@ export async function query(filter: Filter, maxWait?: number, relayUrls: string[
     return getPool().querySync(relayUrls, filter, { maxWait });
   }
   const fallbacks = relayUrls.filter((_, i) => i !== hostedIdx);
-  let primary: Event[];
-  try {
-    primary = await getPool().querySync([HOSTED_RELAY], filter, {
-      maxWait: Math.min(maxWait ?? HOSTED_FIRST_WAIT_MS, HOSTED_FIRST_WAIT_MS),
-    });
-  } catch {
-    primary = [];
+  const primaryPromise = getPool().querySync([HOSTED_RELAY], filter, { maxWait }).catch(() => [] as Event[]);
+  const fallbackPromise = getPool().querySync(fallbacks, filter, { maxWait }).catch(() => [] as Event[]);
+  const primary = await primaryPromise;
+  if (primary.length > 0) {
+    // The abandoned fallback must never surface an unhandled rejection.
+    void fallbackPromise.catch(() => {});
+    return primary;
   }
-  if (primary.length > 0) return primary;
-  return getPool().querySync(fallbacks, filter, { maxWait });
+  return fallbackPromise;
 }
 
 /** Query and return the newest matching event. */

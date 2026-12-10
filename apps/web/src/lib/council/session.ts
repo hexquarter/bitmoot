@@ -1,5 +1,5 @@
 import type { Event } from "nostr-tools";
-import { Kind, publishTo, query, relays, tagValue } from "../nostr.ts";
+import { Kind, HOSTED_RELAY, publishTo, query, relays, tagValue } from "../nostr.ts";
 import type { NostrSigner } from "../auth.ts";
 import {
   getActiveOrgPubkey,
@@ -578,19 +578,57 @@ export async function fetchCouncilState(
     { kinds: [Kind.CouncilConfig], "#d": [CONFIG_D] },
     6_000,
   );
-  const states = events
-    .map((e) => {
+  const parsed = events
+    .map((event) => {
       try {
-        return JSON.parse(e.content) as CouncilState;
+        const state = JSON.parse(event.content) as CouncilState;
+        return state?.threshold && state.members?.length ? { state, event } : null;
       } catch {
         return null;
       }
     })
-    .filter((s): s is CouncilState => Boolean(s?.threshold && s.members?.length))
-    .sort((a, b) => b.generation - a.generation || b.createdAt - a.createdAt);
-  void signerPubkey;
+    .filter((p): p is { state: CouncilState; event: Event } => p !== null)
+    .sort((a, b) => b.state.generation - a.state.generation || b.state.createdAt - a.state.createdAt);
+  // Backfill: orgs created before the hosted relay keep their council
+  // config on public relays only — every load pays their latency. When
+  // THIS device authored the winning config (the founding ceremony
+  // creator), re-publish a fresh copy to the hosted relay once: same
+  // author, same kind + d-tag, so the newer version wins there and
+  // future loads resolve at the hosted relay's EOSE.
+  const winner = parsed[0];
+  if (winner && winner.event.pubkey === signerPubkey) {
+    void backfillToHostedRelay(winner.event, signerPubkey);
+  }
   void orgPubkey;
-  return states[0] ?? null;
+  return winner?.state ?? null;
+}
+
+/**
+ * Best-effort migration of a council event this device authored onto the
+ * hosted relay. Re-signed fresh (same kind, tags and payload, new
+ * created_at) — the author is unchanged, and the replaceable d-tag makes
+ * the copy there authoritative. Failures are silent: backfill is an
+ * optimization, never a dependency.
+ */
+async function backfillToHostedRelay(event: Event, signerPubkey: string): Promise<void> {
+  if (event.pubkey !== signerPubkey) return; // only our own authorship
+  try {
+    const { getSigner } = await import("../auth.ts");
+    const signer = getSigner();
+    if (!signer || signer.pubkey !== signerPubkey) return;
+    await publishTo(
+      [HOSTED_RELAY],
+      await signer.signEvent({
+        kind: event.kind,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: event.tags.filter((t) => t[0] !== "-"),
+        content: event.content,
+      }),
+    );
+    console.info(`[council] backfilled ${event.kind}:${(event.tags.find((t) => t[0] === "d")?.[1] ?? "").slice(0, 24)} to ${HOSTED_RELAY}`);
+  } catch (e) {
+    console.info(`[council] backfill skipped: ${e instanceof Error ? e.message : String(e)}`);
+  }
 }
 
 export function isCouncilOrg(): boolean {
@@ -800,6 +838,7 @@ async function doUnlock(
     );
     events.sort((a, b) => b.created_at - a.created_at);
     let decrypted: SharePayload | null = null;
+    let decryptedEvent: Event | null = null;
     for (const event of events) {
       try {
         const payload = JSON.parse(
@@ -807,12 +846,19 @@ async function doUnlock(
         ) as SharePayload;
         if (payload.v !== 1) continue;
         decrypted = payload;
+        decryptedEvent = event;
         break;
       } catch {
         /* not ours for this generation */
       }
     }
     if (!decrypted) throw new Error("No council share found for your key on this org");
+    // Same backfill as the config: if this device authored the winning
+    // envelope (the founding creator), host a copy so future unlocks
+    // resolve at the hosted relay.
+    if (decryptedEvent && decryptedEvent.pubkey === signer.pubkey) {
+      void backfillToHostedRelay(decryptedEvent, signer.pubkey);
+    }
     stored = {
       generation: decrypted.generation,
       index: decrypted.index,
