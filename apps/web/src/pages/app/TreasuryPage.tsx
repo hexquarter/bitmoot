@@ -25,6 +25,30 @@ function copy(text: string) {
   toast.success("Copied to clipboard");
 }
 
+/** Quorum failures are retryable by nature: the round completes the moment
+ *  the missing member's device unlocks. Retry a few times in place instead
+ *  of dead-ending — with a fresh backoff so a stale cached wallet from a
+ *  failed attempt is never reused. */
+const QUORUM_FAILURE = /Quorum refused|council round|threshold|members must have the app open/i;
+async function connectWithQuorumRetry(
+  onProgress: (label: string) => void,
+  attempts = 4,
+): Promise<Awaited<ReturnType<typeof connectActiveOrgWallet>>> {
+  for (let i = 1; ; i++) {
+    try {
+      // A failed build never populates the wallet cache, so a retry
+      // genuinely reconnects; a cached wallet from a previous successful
+      // connect is reused directly.
+      return await connectActiveOrgWallet(onProgress);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (i >= attempts || !QUORUM_FAILURE.test(message)) throw e;
+      onProgress(`Waiting for the other council member — retrying in 15s (attempt ${i + 1}/${attempts})`);
+      await new Promise((r) => setTimeout(r, 15_000));
+    }
+  }
+}
+
 export function TreasuryPage() {
   const org = useOrg();
   const canManage = org.myRole === "admin";
@@ -82,7 +106,7 @@ export function TreasuryPage() {
       // on demand). Legacy orgs: the seed path. The progress callback drives
       // the status line — after a page refresh this re-opens the session
       // silently, so the steps must stay visible.
-      const wallet = await connectActiveOrgWallet((label) => setUnlockStep(label));
+      const wallet = await connectWithQuorumRetry((label) => setUnlockStep(label));
       const [b, deposit, spark, lnAddr, txs] = await Promise.all([
         getOrgBalances(wallet),
         getOrgStaticDepositAddress(wallet),
