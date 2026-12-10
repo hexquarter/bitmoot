@@ -669,7 +669,11 @@ export function TreasuryPage() {
           {!org.vaultComplete && (
             <div className="text-[11px] text-[var(--yellow)] font-mono flex items-start gap-2">
               <Flame className="h-3.5 w-3.5 shrink-0 mt-px" />
-              VAULT INCOMPLETE — waiting for member signer keys; deposits to this address are not withdrawable yet.
+              <span>
+                VAULT INCOMPLETE — {(org.config?.vaultSigners?.length ?? 0)} of {org.config?.threshold ?? "—"} signer
+                keys in the vault config; deposits to this address are not withdrawable until the threshold is met.
+                Members publish their keys, then a council member syncs the vault (members page).
+              </span>
             </div>
           )}
         </div>

@@ -286,6 +286,21 @@ export function MembersPage() {
                     <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-1 rounded border border-primary/30 text-primary bg-primary-dim flex items-center gap-1">
                       <Key className="h-2.5 w-2.5" /> signer
                     </span>
+                  ) : m.vaultXOnly && canManage ? (
+                    // An admin can fix this themselves: the sync is one click.
+                    <button
+                      onClick={sync}
+                      disabled={busy === "sync" || !seedUnlocked}
+                      title={
+                        seedUnlocked
+                          ? "Key published but not in the vault config yet — click to sync it in"
+                          : "Unlock the treasury (org key) to re-publish the config"
+                      }
+                      className="text-[10px] font-mono uppercase tracking-wider px-2 py-1 rounded border border-[var(--yellow)]/40 text-[var(--yellow)] hover:border-[var(--yellow)] transition disabled:opacity-50 flex items-center gap-1"
+                    >
+                      <RefreshCw className={"h-2.5 w-2.5 " + (busy === "sync" ? "animate-spin" : "")} />
+                      {busy === "sync" ? "syncing…" : "sync now"}
+                    </button>
                   ) : m.vaultXOnly ? (
                     <span className="text-[10px] font-mono text-muted-foreground-2 flex items-center gap-1" title="Key published — an admin clicks “Sync vault signers” (treasury unlocked) to add it to the vault">
                       awaiting sync
@@ -373,10 +388,37 @@ export function MembersPage() {
       {!org.vaultComplete && (
         <div className="rounded-lg border border-[var(--yellow)]/30 bg-[var(--yellow)]/5 p-4 text-xs font-mono flex items-center gap-3">
           <ShieldCheck className="h-4 w-4 text-[var(--yellow)] shrink-0" />
-          VAULT INCOMPLETE — {threshold} of {vaultSigners.length} signer keys published. Members must publish their
-          signer keys, then a council member syncs the vault.
+          <div>
+            VAULT INCOMPLETE — {vaultSigners.length} of {threshold} signer keys in the vault config
+            {Math.max(0, threshold - vaultSigners.length) > 0
+              ? ` — ${Math.max(0, threshold - vaultSigners.length)} more needed`
+              : ""}
+            . Members publish their keys, then a council member clicks "Sync vault signers" to pull them in.
+          </div>
         </div>
       )}
+
+      {(() => {
+        // Keys in the vault config that no member's CURRENT published key
+        // matches. The signer key is member-scoped per device — an auth-method
+        // or browser switch rotates it, so an old config key can become dead
+        // weight: the vault "completes" on key count but spends fail at
+        // threshold. Surface it instead of letting the vault silently brick.
+        const published = new Set(org.members.map((m) => m.vaultXOnly).filter(Boolean));
+        const stale = vaultSigners.filter((k) => !published.has(k));
+        if (!stale.length) return null;
+        return (
+          <div className="rounded-lg border border-[var(--yellow)]/30 bg-[var(--yellow)]/5 p-4 text-xs font-mono flex items-center gap-3">
+            <ShieldCheck className="h-4 w-4 text-[var(--yellow)] shrink-0" />
+            <div>
+              {stale.length} vault key{stale.length === 1 ? "" : "s"} match{stale.length === 1 ? "es" : ""} no
+              member's currently published key ({stale.map(shortXOnly).join(", ")}). If one is dead (device or
+              sign-in method changed), the vault may be unspendable at threshold — ask members to re-publish from
+              the account that holds that key.
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
