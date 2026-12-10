@@ -962,6 +962,26 @@ function retiredFrom(prev: OrgConfig | undefined, next: OrgConfig): RetiredVault
 }
 
 /**
+ * Finalize an event signed by the ORG key, carrying the NIP-70 protected
+ * marker inside the signature. The hosted relay requires protected events
+ * with authed == author, so these publish through a pool that
+ * authenticates AS THE ORG (see `publishTo`). They can never be re-signed
+ * by a member key: that would change the author and orphan the config on
+ * every device's ingest.
+ */
+function finalizeOrgEvent(
+  template: {
+    kind: number;
+    created_at: number;
+    tags: string[][];
+    content: string;
+  },
+  orgSk: Uint8Array,
+): ReturnType<typeof finalizeEvent> {
+  return finalizeEvent({ ...template, tags: [...template.tags, ["-", ""]] }, orgSk);
+}
+
+/**
  * Publish the org config. The `p` tags are intentional: they let any member
  * discover the orgs they belong to with a relay query on their own pubkey.
  * `prev` (the config being replaced) lets us record retired vault addresses.
@@ -973,7 +993,7 @@ async function publishOrgConfig(
   prev?: OrgConfig,
 ): Promise<void> {
   const payload: OrgConfig = { ...config, retiredVaults: retiredFrom(prev, config) };
-  const event = finalizeEvent(
+  const event = finalizeOrgEvent(
     {
       kind: Kind.OrgConfig,
       created_at: now(),
@@ -987,7 +1007,7 @@ async function publishOrgConfig(
     },
     orgSk,
   );
-  await publish(event);
+  await publish(event, { authorSecret: orgSk });
   cacheOrgConfig(orgPubkeyFromAddress(addr), payload);
 }
 
@@ -1371,7 +1391,7 @@ export async function createOrg(opts: CreateOrgOptions): Promise<CreatedOrg> {
     const conversationKey = nip44.getConversationKey(orgSk, memberPubkey);
     const encrypted = nip44.encrypt(payload, conversationKey);
     shareEvents.push(
-      finalizeEvent(
+      finalizeOrgEvent(
         {
           kind: Kind.WalletShare,
           created_at: config.createdAt,
@@ -1395,7 +1415,7 @@ export async function createOrg(opts: CreateOrgOptions): Promise<CreatedOrg> {
   });
 
   await publishOrgConfig(config, orgSk, addr);
-  await Promise.allSettled(shareEvents.map((ev) => publish(ev)));
+  await Promise.allSettled(shareEvents.map((ev) => publish(ev, { authorSecret: orgSk })));
   await publish(signerEvent);
 
   setSettings({ activeOrgNpub: orgNpub });
@@ -1700,7 +1720,7 @@ export async function rotateWalletSeed(): Promise<WalletRotationResult> {
   // Re-publish every admin's share with the new wallet seed (latest wins by d-tag).
   const payload = JSON.stringify({ mnemonic: seed, walletSeed: newWalletSeed });
   const shareEvents: VerifiedEvent[] = config.council.map((member) =>
-    finalizeEvent(
+    finalizeOrgEvent(
       {
         kind: Kind.WalletShare,
         created_at: now(),
@@ -1710,7 +1730,7 @@ export async function rotateWalletSeed(): Promise<WalletRotationResult> {
       orgSk,
     ),
   );
-  await Promise.allSettled(shareEvents.map((ev) => publish(ev)));
+  await Promise.allSettled(shareEvents.map((ev) => publish(ev, { authorSecret: orgSk })));
 
   // Evacuate the old Spark wallet into the new one (Spark → Spark).
   const sweepErrors: string[] = [];
@@ -1818,7 +1838,7 @@ async function addMemberInternal(memberPubkey: string, providedXOnly?: string): 
 
   const payload = JSON.stringify({ mnemonic: seed });
   const encrypted = nip44.encrypt(payload, nip44.getConversationKey(orgSk, memberPubkey));
-  const shareEvent = finalizeEvent(
+  const shareEvent = finalizeOrgEvent(
     {
       kind: Kind.WalletShare,
       created_at: now(),
@@ -1829,7 +1849,7 @@ async function addMemberInternal(memberPubkey: string, providedXOnly?: string): 
   );
 
   await publishOrgConfig(updated, orgSk, addr, config);
-  await publish(shareEvent);
+  await publish(shareEvent, { authorSecret: orgSk });
 }
 
 /** Re-sync config vault signers from published vault keys (explicit, safe). */

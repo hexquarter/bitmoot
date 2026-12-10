@@ -1,4 +1,4 @@
-import { SimplePool } from "nostr-tools";
+import { SimplePool, finalizeEvent } from "nostr-tools";
 import type { Event, EventTemplate, Filter, VerifiedEvent } from "nostr-tools";
 import { getSettings } from "./settings.ts";
 import { getSigner } from "./auth.ts";
@@ -112,14 +112,36 @@ export function createPool(signer: {
   return pool;
 }
 
+/**
+ * Pool for an author that is not the signed-in member: the ORG key. Org
+ * config/share events are signed by the org key, and the hosted relay
+ * requires the AUTHENTICATED key to equal the event author — so these
+ * publishes authenticate AS THE ORG. The org secret is captured by the
+ * closure; connections on this pool never authenticate as a member.
+ */
+export function getOrgPool(orgPubkey: string, orgSecret: Uint8Array): SimplePool {
+  const existing = pools.get(orgPubkey);
+  if (existing) return existing;
+  const opts = {
+    automaticallyAuth: () => (authTemplate: EventTemplate) =>
+      finalizeEvent(normalizeAuthEvent(authTemplate), orgSecret),
+  } as never;
+  const pool = new SimplePool(opts);
+  pools.set(orgPubkey, pool);
+  return pool;
+}
+
 /** Current relay list from settings. */
 export function relays(): string[] {
   return getSettings().relays;
 }
 
 /** Publish an event to all configured relays. Resolves when at least one relay accepts it. */
-export async function publish(event: Event): Promise<void> {
-  await publishTo(relays(), event);
+export async function publish(
+  event: Event,
+  opts?: { authorSecret?: Uint8Array },
+): Promise<void> {
+  await publishTo(relays(), event, opts);
 }
 
 /** The hosted relay — the durable home of org history. When it is in the
@@ -129,16 +151,38 @@ export async function publish(event: Event): Promise<void> {
  *  reported if it still refused). */
 export const HOSTED_RELAY = "wss://relay.bitmoot.xyz";
 
-/** Publish to an explicit relay list (used by the council transport). */
-export async function publishTo(relayUrls: string[], event: Event): Promise<void> {
+/**
+ * Publish to an explicit relay list (used by the council transport).
+ *
+ * Authorship is load-bearing: events are ingested keyed by author, and the
+ * relay requires authed == author. Member-signed events may be re-signed
+ * with the protected marker by this signer (same key — authorship is
+ * unchanged). ORG-SIGNED events must already carry the marker and are
+ * authenticated with the org key via `authorSecret` — re-signing them with
+ * a member key would change the author and orphan the config on every
+ * device, so that path is refused outright.
+ */
+export async function publishTo(
+  relayUrls: string[],
+  event: Event,
+  opts?: { authorSecret?: Uint8Array },
+): Promise<void> {
   const signer = getSigner();
+  const authorSecret = opts?.authorSecret;
+  const authorIsSigner = !authorSecret || (signer != null && event.pubkey === signer.pubkey);
   let toPublish = event;
   // NIP-70: the hosted relay accepts only PROTECTED events — marked with a
   // ["-", ""] tag that is part of the signature (strfry challenges unauthed
-  // writes and requires the authed key to equal the author). If the caller
-  // didn't include the tag, re-sign the event with the current signer.
+  // writes and requires the authed key to equal the author).
   if (!event.tags.some((t) => t[0] === "-")) {
+    if (!authorIsSigner) {
+      throw new Error(
+        "org-signed events must carry the protected marker at signing time — they are never re-signed by a member key",
+      );
+    }
     if (!signer) throw new Error("sign in to publish");
+    // Re-signing with the member's own key is a no-op authorship-wise: the
+    // payload is identical, only the protected tag is added.
     toPublish = await signer.signEvent({
       kind: event.kind,
       created_at: event.created_at,
@@ -147,12 +191,18 @@ export async function publishTo(relayUrls: string[], event: Event): Promise<void
     });
   }
   // The pool is keyed by the AUTHOR: its connections authenticate as this
-  // signer, so the relay's author-match check passes.
-  const results = getPool(signer?.pubkey).publish(relayUrls, toPublish, {
+  // signer (or as the org), so the relay's author-match check passes.
+  const pool = authorIsSigner
+    ? getPool(signer?.pubkey)
+    : getOrgPool(event.pubkey, authorSecret!);
+  const results = pool.publish(relayUrls, toPublish, {
     maxWait: 8000,
     onauth: (authTemplate) => {
-      if (!signer) return Promise.reject(new Error("sign in to authenticate with the relay"));
-      return signer.signEvent(normalizeAuthEvent(authTemplate));
+      if (authorIsSigner) {
+        if (!signer) return Promise.reject(new Error("sign in to authenticate with the relay"));
+        return signer.signEvent(normalizeAuthEvent(authTemplate));
+      }
+      return Promise.resolve(finalizeEvent(normalizeAuthEvent(authTemplate), authorSecret!));
     },
   });
   const settled = await Promise.allSettled(results);
