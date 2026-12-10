@@ -122,6 +122,13 @@ export async function publish(event: Event): Promise<void> {
   await publishTo(relays(), event);
 }
 
+/** The hosted relay — the durable home of org history. When it is in the
+ *  configured list, publishing treats it as the PRIMARY copy: the other
+ *  relays are fallback copies, and their acceptance never masks a hosted
+ *  rejection (the event is retried on the hosted relay, then loudly
+ *  reported if it still refused). */
+export const HOSTED_RELAY = "wss://relay.bitmoot.xyz";
+
 /** Publish to an explicit relay list (used by the council transport). */
 export async function publishTo(relayUrls: string[], event: Event): Promise<void> {
   const signer = getSigner();
@@ -155,6 +162,31 @@ export async function publishTo(relayUrls: string[], event: Event): Promise<void
       .map((r) => (r.status === "rejected" ? String(r.reason).slice(0, 80) : "ok"))
       .join(" | ");
     throw new Error(`Failed to publish to any relay (${event.id.slice(0, 8)}): ${reasons}`);
+  }
+  // Primary-copy guard: the hosted relay's copy is the one org history
+  // depends on (publics prune custom kinds). A fallback acceptance must
+  // not mask a hosted rejection — retry once, then report loudly while
+  // still keeping the fallback success.
+  const hostedIdx = relayUrls.indexOf(HOSTED_RELAY);
+  if (hostedIdx >= 0 && settled[hostedIdx].status === "rejected") {
+    const hostedReason = settled[hostedIdx].status === "rejected" ? String(settled[hostedIdx].reason).slice(0, 80) : "";
+    try {
+      const retry = getPool(signer?.pubkey).publish([HOSTED_RELAY], toPublish, {
+        maxWait: 8000,
+        onauth: (authTemplate) => {
+          if (!signer) return Promise.reject(new Error("sign in to authenticate with the relay"));
+          return signer.signEvent(normalizeAuthEvent(authTemplate));
+        },
+      });
+      const [retrySettled] = await Promise.allSettled(retry);
+      if (retrySettled.status === "fulfilled") return;
+    } catch {
+      // fall through to the loud report below
+    }
+    console.warn(
+      `[nostr] hosted relay ${HOSTED_RELAY} rejected ${event.id.slice(0, 8)} (${hostedReason}) — ` +
+        `event survives on fallback relays only; org history copy is incomplete`,
+    );
   }
 }
 
