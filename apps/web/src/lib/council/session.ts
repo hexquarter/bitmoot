@@ -31,9 +31,10 @@ import {
 } from "./nostr-transport.ts";
 import {
   adjustShareForEvenY,
-  identitySchnorrRound,
+  negatePoint,
   participantKeyFromCommitments,
 } from "./threshold-schnorr.ts";
+import { scalarParticipantPubkey } from "./threshold-derive.ts";
 
 /**
  * The app-level council wallet: creation, member unlock, spending sessions,
@@ -1253,19 +1254,41 @@ export async function connectActiveOrgWallet(
 
   const identityPubkey = unhex(state.identityPubkey ?? "");
   const participants = new Map<number, Uint8Array>();
-  for (const member of state.members) {
-    const key = state.identityCommitments
-      ? participantKeyFromCommitments(state.identityCommitments, member.index, identityPubkey)
-      : null;
-    if (key) participants.set(member.index, key);
+  if (state.identityCommitments) {
+    // v1 wallets: member verification keys from the identity commitments.
+    for (const member of state.members) {
+      const key = participantKeyFromCommitments(state.identityCommitments, member.index, identityPubkey);
+      if (key) participants.set(member.index, key);
+    }
+  } else if (state.purposes?.[0]) {
+    // v2 (DKG) wallets: member verification keys derive from the purpose-0
+    // commitments — public math, no quorum, same as the published keys.
+    // The parity flip follows the GROUP key (the shares were flipped with
+    // it), matching participantKeyFromCommitments' rule for v1 wallets.
+    const purposeZero = { c: state.purposes[0].commitments.map((h) => unhex(h)) };
+    const groupOdd = identityPubkey[0] === 3;
+    for (const member of state.members) {
+      const raw = scalarParticipantPubkey(purposeZero, member.index);
+      participants.set(member.index, groupOdd ? negatePoint(raw) : raw);
+    }
   }
   const sparkSigner = new CommitteeSparkSigner({
     config: { network: "MAINNET", accountNumber: 1 },
     transport,
     identitySecret: current.identitySecret,
     threshold: state.threshold,
+    // ASYNC rounds: instead of two live collection phases, the round is
+    // published persistently and members contribute partials whenever
+    // they next come online. No simultaneity required.
     identityRound: (message, context) =>
-      identitySchnorrRound(transport, context, identityPubkey, participants, message, state.threshold),
+      transport.runAsyncIdentityRound({
+        context,
+        message,
+        identityPubkey,
+        participantKeys: participants,
+        need: state.threshold,
+        onProgress,
+      }),
     identityContext: () => councilIdentityContext("token_transfer"),
     // v2 (DKG) wallets: leaf/static-deposit PUBLIC keys derive locally —
     // no quorum round at all. Secret-key ops await committee-FROST byte-compat.

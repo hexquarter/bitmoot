@@ -1,5 +1,6 @@
 import { SimplePool } from "nostr-tools";
 import type { Event , VerifiedEvent } from "nostr-tools";
+import { sha256 } from "@noble/hashes/sha2.js";
 import { Kind, normalizeAuthEvent, publishTo, query, relays, tagValue } from "../nostr.ts";
 import {
   commitmentsFromState,
@@ -27,7 +28,16 @@ import {
   type SeedShare,
 } from "./shamir.ts";
 import { addScalars } from "./keys.ts";
-import { identityNonces, identityPartial, type SchnorrCommitment, type SchnorrPartial } from "./threshold-schnorr.ts";
+import {
+  aggregateNonce,
+  aggregateSchnorr,
+  identityNonces,
+  identityPartial,
+  verifyPartial,
+  type ParticipantKeys,
+  type SchnorrCommitment,
+  type SchnorrPartial,
+} from "./threshold-schnorr.ts";
 
 /**
  * The Nostr transport for council quorum rounds.
@@ -214,6 +224,326 @@ export class NostrCouncilTransport implements CouncilTransport {
   }
 
   /**
+   * ASYNC threshold-Schnorr round over the identity shares. Instead of two
+   * live collection phases, the initiator:
+   *   1. picks one pre-published nonce commitment per member from the
+   *      members' `precommit` stock events (public math — no member needs
+   *      to be online to be bound),
+   *   2. chooses a combination whose aggregate nonce point has even y
+   *      (re-choosing within members' stocks otherwise — no restarts),
+   *   3. publishes a PERSISTENT request carrying the message digest, the
+   *      bound commitments and the governance context,
+   *   4. polls for plaintext partials until `need` verify — members
+   *      contribute whenever they next come online (hours or days later),
+   *      and ANY council device can finalize because partials are public.
+   *
+   * The request stays on the relays when the in-call poll times out: a
+   * retry of the same payment resumes the SAME round (deterministic
+   * d-tag from the governance context) instead of starting over.
+   */
+  async runAsyncIdentityRound(opts: {
+    context: { op: string; detail?: string };
+    message: Uint8Array;
+    identityPubkey: Uint8Array;
+    participantKeys: ParticipantKeys;
+    need: number;
+    onProgress?: (label: string) => void;
+    /** How long the in-call poll waits before surfacing "still pending". */
+    pollMs?: number;
+  }): Promise<Uint8Array> {
+    const state = this.binding.state;
+    const messageHex = Buffer.from(opts.message).toString("hex");
+    const innerOp = opts.context.op;
+    const innerDetail = opts.context.detail ?? null;
+    const detailPayload = JSON.stringify({ op: innerOp, governance: innerDetail });
+    // Deterministic d-tag per payment: a retry (autoPay, next unlock)
+    // resumes the same round instead of forking a second one.
+    const dtag = innerDetail
+      ? `asyncrequest:${Buffer.from(sha256(new TextEncoder().encode(innerDetail))).toString("hex").slice(0, 32)}`
+      : `asyncrequest:${requestId({ op: innerOp })}-a`;
+    const generation = state.generation;
+    const councilPubkeys = state.members.map((m) => m.npub);
+
+    // Resume-or-create: an existing pending request with this d-tag whose
+    // message matches is continued; anything else starts fresh.
+    const existing = await query(
+      { kinds: [Kind.CouncilRequest], "#d": [dtag], authors: councilPubkeys },
+      3_000,
+      this.relayUrls,
+    );
+    let roundId: string;
+    let bound: { index: number; npub: string; setId: string; hiding: string; binding: string }[];
+    let requestEvent: Event;
+    const prior = existing
+      .filter((e) => e.pubkey === this.binding.signer.pubkey)
+      .sort((a, b) => b.created_at - a.created_at)[0];
+    if (prior) {
+      try {
+        const content = JSON.parse(prior.content) as {
+          v: number; op: string; generation: number; message: string;
+          requestId: string; bound: typeof bound; expiresAt?: number;
+        };
+        if (
+          content.op === "identity_async" && content.generation === generation &&
+          content.message === messageHex && (!content.expiresAt || content.expiresAt > Date.now())
+        ) {
+          roundId = content.requestId;
+          bound = content.bound;
+          requestEvent = prior;
+        } else {
+          throw new Error("stale");
+        }
+      } catch {
+        // Stale/mismatched round under this d-tag: a fresh random tag.
+        roundId = `${requestId({ op: innerOp })}-a`;
+        bound = [];
+        requestEvent = null as unknown as Event;
+      }
+    } else {
+      roundId = `${requestId({ op: innerOp })}-a`;
+      bound = [];
+      requestEvent = null as unknown as Event;
+    }
+
+    // Request content builder + revision tracking: rebinds republish the
+    // SAME round (same d-tag, same requestId) with a bumped rev, so every
+    // device can order request versions deterministically.
+    let latestRequestRev = 1;
+    const requestContentOf = (boundList: typeof bound) => ({
+      v: 1,
+      op: "identity_async" as const,
+      requestId: roundId,
+      generation,
+      need: opts.need,
+      message: messageHex,
+      bound: boundList,
+      detail: detailPayload,
+      expiresAt: Date.now() + 7 * 24 * 3600 * 1000,
+      rev: latestRequestRev,
+    });
+    const stockRevOf = (e: Event): number => {
+      try {
+        return (JSON.parse(e.content) as { rev?: number }).rev ?? e.created_at * 1000;
+      } catch {
+        return 0;
+      }
+    };
+
+    if (!bound.length || !requestEvent) {
+      // Gather pre-published commitment stock from the council members.
+      const stockEvents = await query(
+        { kinds: [Kind.CouncilRequest], "#d": ["precommit"], authors: councilPubkeys },
+        3_000,
+        this.relayUrls,
+      );
+      const stock = new Map<string, { id: string; hiding: string; binding: string; rev: number }[]>();
+      for (const e of stockEvents.sort((a, b) => b.created_at - a.created_at || stockRevOf(b) - stockRevOf(a))) {
+        if (stock.has(e.pubkey)) continue; // latest per member wins (replaceable)
+        try {
+          const content = JSON.parse(e.content) as {
+            v: number; op: string; generation: number; rev?: number;
+            sets: { id: string; hiding: string; binding: string }[];
+          };
+          if (content.op !== "identity_precommit" || content.generation !== generation) continue;
+          stock.set(e.pubkey, content.sets.map((s) => ({ ...s, rev: content.rev ?? e.created_at * 1000 })));
+          if (process.env.COUNCIL_DEBUG) {
+            console.log(`[async round] stock@${e.created_at} rev=${content.rev ?? "?"} from ${e.pubkey.slice(0, 8)}: ${content.sets.map((s) => s.id.slice(0, 8)).join(",")}`);
+          }
+        } catch {
+          /* malformed stock */
+        }
+      }
+      // Bound members must be known participants (partial verification keys).
+      const candidates = state.members
+        .filter((m) => opts.participantKeys.has(m.index))
+        .map((m) => m.npub)
+        .filter((npub) => (stock.get(npub) ?? []).length > 0);
+      if (process.env.COUNCIL_DEBUG) {
+        console.log(`[async round] stock members: ${[...stock.keys()].map((k) => k.slice(0, 8)).join(",")} | candidates: ${candidates.length}/${opts.need}`);
+      }
+      // Try combinations for an even-y aggregate nonce point: swapping a
+      // member's set for another in their stock re-rolls R without needing
+      // anyone online. All the math here is public.
+      for (let attempt = 0; attempt < 24 && !bound.length; attempt++) {
+        const combo: typeof bound = [];
+        for (const npub of candidates) {
+          const sets = stock.get(npub) ?? [];
+          const pick = sets[attempt % sets.length];
+          const member = state.members.find((m) => m.npub === npub)!;
+          combo.push({
+            index: member.index,
+            npub,
+            setId: pick.id,
+            hiding: pick.hiding,
+            binding: pick.binding,
+          });
+        }
+        if (combo.length < opts.need) break;
+        const chosen = combo.slice(0, opts.need);
+        const comboCommitments: SchnorrCommitment[] = chosen.map((b) => ({
+          index: b.index,
+          hiding: unhex(b.hiding),
+          binding: unhex(b.binding),
+        }));
+        const R = aggregateNonce(comboCommitments, opts.message);
+        if (R[0] === 2) {
+          bound = chosen;
+        }
+      }
+      if (!bound.length) {
+        throw new Error(
+          "No async nonce stock with an even-R combination available — council members unlock to top up their precommit stock, then the round can open",
+        );
+      }
+      requestEvent = await this.binding.signer.signEvent({
+        kind: Kind.CouncilRequest,
+        created_at: Math.floor(Date.now() / 1000),
+        // NIP-70 protected marker at signing time — publishTo then never
+        // needs the app's global session to re-sign member-authored events.
+        tags: [["d", dtag], ["-", ""], ...bound.map((b) => ["p", b.npub])],
+        content: JSON.stringify(requestContentOf(bound)),
+      });
+      await publishTo(this.relayUrls, requestEvent);
+      opts.onProgress?.(
+        `Round opened — ${bound.length} members' pre-committed nonces bound; partials accumulate as members come online`,
+      );
+    }
+
+    const commitments: SchnorrCommitment[] = bound.map((b) => ({
+      index: b.index,
+      hiding: unhex(b.hiding),
+      binding: unhex(b.binding),
+    }));
+    const partials: SchnorrPartial[] = [];
+    const seen = new Set<string>();
+    const stockRevAtBind = new Map<string, number>();
+    {
+      // Remember the stock revision each binding came from — a member whose
+      // stock has since been republished (they were online and topped up)
+      // can be re-bound to a fresh set when their original binding stalls.
+      const stockEvents = await query(
+        { kinds: [Kind.CouncilRequest], "#d": ["precommit"], authors: councilPubkeys },
+        2_000,
+        this.relayUrls,
+      );
+      for (const e of stockEvents) {
+        try {
+          const content = JSON.parse(e.content) as { rev?: number };
+          if (content.rev) stockRevAtBind.set(e.pubkey, content.rev);
+        } catch { /* ignore */ }
+      }
+    }
+    const roundStartedAt = Math.floor(Date.now() / 1000) - 5;
+    const deadline = Date.now() + (opts.pollMs ?? 10 * 60_000);
+    let lastRebindAttempt = Date.now();
+    while (Date.now() < deadline) {
+      // Partials are plaintext and reference the ROUND id in their content —
+      // query by authors and filter in code, so a rebound request (new event
+      // id, same round) never orphans already-collected partials.
+      const events = await query(
+        { kinds: [Kind.CouncilResponse], authors: councilPubkeys, since: roundStartedAt },
+        Math.min(5_000, Math.max(500, deadline - Date.now())),
+        this.relayUrls,
+      );
+      for (const event of events.sort((a, b) => a.created_at - b.created_at)) {
+        if (seen.has(event.id)) continue;
+        seen.add(event.id);
+        try {
+          const parsed = JSON.parse(event.content) as {
+            v: number; requestId: string; index: number; partial: string;
+          };
+          if (parsed.v !== 1 || parsed.requestId !== roundId) continue;
+          if (partials.some((p) => p.index === parsed.index)) continue;
+          const candidate: SchnorrPartial = { index: parsed.index, partial: unhex(parsed.partial) };
+          const key = opts.participantKeys.get(candidate.index);
+          if (!key) continue;
+          const ok = verifyPartial(candidate, commitments, key, opts.identityPubkey, opts.message);
+          if (!ok && process.env.COUNCIL_DEBUG) {
+            console.log(`[async round] partial from index=${candidate.index} FAILED verification`);
+          }
+          if (!ok) continue;
+          partials.push(candidate);
+          opts.onProgress?.(`${partials.length}/${opts.need} partials collected — waiting for the remaining members to come online`);
+        } catch {
+          /* undecryptable or malformed — not a contribution */
+        }
+        if (partials.length >= opts.need) break;
+      }
+      if (partials.length >= opts.need) break;
+      // Self-healing: a member whose bound set was consumed elsewhere (or
+      // whose stock was empty at open time) refuses silently — the round
+      // would pend forever. When their stock has since been republished
+      // (they were online), re-bind them to a fresh set and republish the
+      // request; already-collected partials survive the rebinding because
+      // the poll keys on the round id, not the request event id.
+      if (Date.now() - lastRebindAttempt > 15_000 && partials.length < opts.need) {
+        lastRebindAttempt = Date.now();
+        const missing = bound.filter((b) => !partials.some((p) => p.index === b.index));
+        if (missing.length) {
+          const freshStock = await query(
+            { kinds: [Kind.CouncilRequest], "#d": ["precommit"], authors: councilPubkeys },
+            2_000,
+            this.relayUrls,
+          );
+          let changed = false;
+          for (const b of missing) {
+            const latest = freshStock
+              .filter((e) => e.pubkey === b.npub)
+              .sort((a, b2) => b2.created_at - a.created_at || stockRevOf(b2) - stockRevOf(a))[0];
+            if (!latest) continue;
+            try {
+              const content = JSON.parse(latest.content) as {
+                op: string; generation: number; rev?: number;
+                sets: { id: string; hiding: string; binding: string }[];
+              };
+              if (content.op !== "identity_precommit" || content.generation !== generation) continue;
+              const rev = content.rev ?? latest.created_at * 1000;
+              if (rev <= (stockRevAtBind.get(b.npub) ?? 0)) continue; // member still offline
+              const pick = content.sets[0];
+              if (!pick) continue;
+              b.setId = pick.id;
+              b.hiding = pick.hiding;
+              b.binding = pick.binding;
+              b.index = state.members.find((m) => m.npub === b.npub)?.index ?? b.index;
+              stockRevAtBind.set(b.npub, rev);
+              changed = true;
+              if (process.env.COUNCIL_DEBUG) {
+                console.log(`[async round] rebound ${b.npub.slice(0, 8)} to set ${pick.id.slice(0, 8)} (stock rev ${rev})`);
+              }
+            } catch { /* malformed */ }
+          }
+          if (changed) {
+            const reboundCommitments = bound.map((b2) => ({
+              index: b2.index,
+              hiding: unhex(b2.hiding),
+              binding: unhex(b2.binding),
+            }));
+            commitments.length = 0;
+            commitments.push(...reboundCommitments);
+            const updated = await this.binding.signer.signEvent({
+              kind: Kind.CouncilRequest,
+              created_at: Math.floor(Date.now() / 1000),
+              tags: [["d", dtag], ["-", ""], ...bound.map((b) => ["p", b.npub])],
+              content: JSON.stringify({ ...requestContentOf(bound), rev: latestRequestRev + 1 }),
+            });
+            latestRequestRev = latestRequestRev + 1;
+            await publishTo(this.relayUrls, updated);
+          }
+        }
+      }
+      await new Promise((r) => setTimeout(r, Math.min(2_000, Math.max(200, deadline - Date.now()))));
+    }
+    if (partials.length < opts.need) {
+      throw new Error(
+        `Round pending: ${partials.length}/${opts.need} partials so far — the round stays open on the relays; it completes when the remaining members next unlock (retry to re-check)`,
+      );
+    }
+    const R = aggregateNonce(commitments, opts.message);
+    if (R[0] !== 2) throw new Error("Async round produced an odd-R aggregate — open a fresh round");
+    return aggregateSchnorr(commitments, partials, opts.message);
+  }
+
+  /**
    * Threshold ECDSA (no-keeper wallets): the challenge digest is signed by
    * the committee. Self-coordinated by default; with a coordinator URL the
    * hosted combiner opens the round and combines — this device still
@@ -313,8 +643,11 @@ export class NostrCouncilTransport implements CouncilTransport {
     const memberPubkeys = this.binding.state.members.map((m) => m.npub);
     const requestEvent = await this.binding.signer.signEvent({
       kind: Kind.CouncilRequest,
+      // NIP-70 protected marker at signing time — publishTo then never
+      // needs the app's global session to re-sign member-authored events.
       tags: [
         ["d", id],
+        ["-", ""],
         ...memberPubkeys.map((p) => ["p", p]),
       ],
       content: JSON.stringify(content),
@@ -419,7 +752,9 @@ export class NostrCouncilTransport implements CouncilTransport {
     const memberPubkeys = this.binding.state.members.map((m) => m.npub);
     const requestEvent = await this.binding.signer.signEvent({
       kind: Kind.CouncilRequest,
-      tags: [["d", id], ...memberPubkeys.map((p) => ["p", p])],
+      // NIP-70 protected marker at signing time — publishTo then never
+      // needs the app's global session to re-sign member-authored events.
+      tags: [["d", id], ["-", ""], ...memberPubkeys.map((p) => ["p", p])],
       content: JSON.stringify(content),
     });
     await publishTo(this.relayUrls, requestEvent);
@@ -689,7 +1024,7 @@ export function startCouncilMemberListener(
   // partials whenever they next appear. Single-use is enforced in phase
   // two: a commitment bound by two requests is refused by every honest
   // member (the relay transcript orders the binding by created_at).
-  const PRECOMMIT_STORE = "bitmoot.frostprecommit";
+  const PRECOMMIT_STORE = `bitmoot.frostprecommit.${member.signer.pubkey.slice(0, 16)}`;
   const PRECOMMIT_STOCK = 4;
   interface PrecommitSecret {
     id: string;
@@ -719,8 +1054,13 @@ export function startCouncilMemberListener(
   const hex = (b: Uint8Array): string => Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
 
   /** Publishes the public half of every unused secret nonce, topping the
-   *  stock up to PRECOMMIT_STOCK. Secret nonces never leave the device. */
-  const refreshPrecommitStock = async (): Promise<void> => {
+   *  stock up to PRECOMMIT_STOCK. Secret nonces never leave the device.
+   *  SERIALIZED: refreshes run one at a time through a queue — concurrent
+   *  refreshes would read-modify-write the local stock (lost consumptions)
+   *  and publish ambiguous same-second events. */
+  let precommitQueue: Promise<void> = Promise.resolve();
+  const refreshPrecommitStock = (): Promise<void> => {
+    const run = precommitQueue.then(async () => {
     try {
       const generation = currentState().generation;
       const secrets = loadPrecommitSecrets().filter((s) => s.generation === generation);
@@ -747,14 +1087,24 @@ export function startCouncilMemberListener(
           v: 1,
           op: "identity_precommit",
           generation,
+          // Monotonic revision: same-second republishes must have a
+          // deterministic order for initiators reading the stock.
+          rev: Date.now(),
           sets: kept.map(({ id, hiding, binding, createdAt }) => ({ id, hiding, binding, createdAt })),
         }),
       });
       await publishViaDevicePool(event);
-      console.info(`[listener ${member.signer.pubkey.slice(0, 8)}] precommit stock: ${kept.length} sets published`);
+      if (process.env.COUNCIL_DEBUG) {
+        console.log(`[listener ${member.signer.pubkey.slice(0, 8)}] stock@${event.created_at} rev=${event.tags.length}: ${kept.map((s) => s.id.slice(0, 8)).join(",")}`);
+      } else {
+        console.info(`[listener ${member.signer.pubkey.slice(0, 8)}] precommit stock: ${kept.length} sets published`);
+      }
     } catch (error) {
       console.info(`[listener ${member.signer.pubkey.slice(0, 8)}] precommit refresh failed: ${String(error).slice(0, 120)}`);
     }
+  });
+    precommitQueue = run.catch(() => {});
+    return run;
   };
   void refreshPrecommitStock();
 
@@ -894,6 +1244,97 @@ export function startCouncilMemberListener(
     const known = currentState().members.find((m) => m.npub === member.signer.pubkey);
     if (!known) throw new Error("This device is not a council member");
     return known.index;
+  }
+
+  /**
+   * Member side of an ASYNC identity round: the request was published
+   * earlier (possibly days ago), carries the message digest, the bound
+   * pre-published nonce commitments and the governance context. When this
+   * device comes online and sees it, it verifies governance under its own
+   * policy, computes its partial with the LOCAL secret nonces for its
+   * bound set, consumes that set from its stock, and publishes the partial
+   * IN PLAINTEXT — any council device (not just the initiator) can then
+   * finalize, so the round outlives the initiator.
+   */
+  async function handleAsyncIdentityRound(
+    member: CouncilMemberBinding,
+    event: Event,
+    content: {
+      requestId: string;
+      op?: string;
+      generation?: number;
+      message?: string;
+      bound?: { npub: string; index: number; setId: string; hiding: string; binding: string }[];
+      detail?: string;
+    },
+  ): Promise<void> {
+    const state = currentState();
+    if (content.generation !== state.generation) return;
+    const identity = member.identity;
+    if (!identity) return;
+    const mine = (content.bound ?? []).find((b) => b.npub === member.signer.pubkey);
+    if (!mine) return;
+    // Governance: the same policy the live rounds run, unwrapping the
+    // async payload (money-moving rounds carry the payment context).
+    let inner: { op?: string; governance?: string } = {};
+    try {
+      inner = JSON.parse(content.detail ?? "{}") as typeof inner;
+    } catch {
+      /* no detail — protocol round */
+    }
+    const approved = await member.policy(
+      { op: inner.op ?? content.op, detail: inner.governance },
+      state,
+    );
+    if (!approved) {
+      if (process.env.COUNCIL_DEBUG) {
+        console.log(`[listener ${member.signer.pubkey.slice(0, 8)}] async round ${content.requestId.slice(0, 10)} refused by policy`);
+      }
+      return;
+    }
+    // Dedup across replays: consumption removes the secret from the stock,
+    // so a second handling finds nothing and skips (persistent protection).
+    const secrets = loadPrecommitSecrets();
+    const mineSecret = secrets.find((s) => s.id === mine.setId);
+    if (!mineSecret) {
+      if (process.env.COUNCIL_DEBUG) {
+        console.log(`[listener ${member.signer.pubkey.slice(0, 8)}] async round: no local secret for set ${mine.setId.slice(0, 10)}`);
+      }
+      return;
+    }
+    const nonces = { d: unhex(mineSecret.d), e: unhex(mineSecret.e) };
+    const commitments = (content.bound ?? []).map((b) => ({
+      index: b.index,
+      hiding: unhex(b.hiding),
+      binding: unhex(b.binding),
+    }));
+    const partial = identityPartial(
+      identity.shareEvenY,
+      mine.index,
+      nonces,
+      commitments,
+      identity.pubkeyY,
+      unhex(content.message ?? ""),
+    );
+    // Consume the set and republish the (smaller) stock.
+    savePrecommitSecrets(secrets.filter((s) => s.id !== mine.setId));
+    void refreshPrecommitStock();
+    await publishViaDevicePool(
+      await member.signer.signEvent({
+        kind: Kind.CouncilResponse,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [["e", event.id]],
+        content: JSON.stringify({
+          v: 1,
+          requestId: content.requestId,
+          index: partial.index,
+          partial: toHex(partial.partial),
+        }),
+      }),
+    );
+    if (process.env.COUNCIL_DEBUG) {
+      console.log(`[listener ${member.signer.pubkey.slice(0, 8)}] async partial published for ${content.requestId.slice(0, 10)}`);
+    }
   }
 
 
@@ -1107,6 +1548,10 @@ export function startCouncilMemberListener(
     }
     if ((content.op === "identity_commit" || content.op === "token_transfer") && member.identity) {
       await handleIdentityRound(member, event, content);
+      return;
+    }
+    if (content.op === "identity_async" && member.identity) {
+      await handleAsyncIdentityRound(member, event, content);
       return;
     }
     const isSeedShareRound = content.op !== "random_scalar";

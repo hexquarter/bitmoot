@@ -52,8 +52,7 @@ function mod(v: bigint): bigint {
   return ((v % CURVE_N) + CURVE_N) % CURVE_N;
 }
 
-function point(bytes: Uint8Array) {
-  return secp256k1.ProjectivePoint.fromHex(bytesToHex(bytes));
+function point(bytes: Uint8Array) {  return secp256k1.ProjectivePoint.fromHex(bytesToHex(bytes));
 }
 
 function concatBytes(...parts: Uint8Array[]): Uint8Array {
@@ -197,6 +196,16 @@ export function aggregateSchnorr(
   signature.set(R.slice(1, 33), 0);
   signature.set(scalarToBytes(z), 32);
   return signature;
+}
+
+/** Public keys with even y (BIP-340 signing domain): negate odd-y points. */
+export function evenYPoint(pubkey: Uint8Array): Uint8Array {
+  return pubkey[0] === 3 ? point(pubkey).negate().toRawBytes() : pubkey;
+}
+
+/** Point negation — the share-parity flip that follows an odd group key. */
+export function negatePoint(pubkey: Uint8Array): Uint8Array {
+  return point(pubkey).negate().toRawBytes();
 }
 
 /**
