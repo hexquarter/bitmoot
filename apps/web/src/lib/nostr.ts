@@ -190,9 +190,37 @@ export async function publishTo(relayUrls: string[], event: Event): Promise<void
   }
 }
 
-/** Query multiple relays for events matching the filter (deduplicated). */
+/** How long the hosted-relay stage waits before declaring it "has nothing"
+ *  and consulting the fallback relays. strfry answers its EOSE in tens of
+ *  milliseconds (local LMDB scan), so this only binds when the hosted relay
+ *  is down or the result set is genuinely empty there. */
+const HOSTED_FIRST_WAIT_MS = 1500;
+
+/**
+ * Query relays for events matching a filter (deduplicated), HOSTED-FIRST.
+ * The common case is one fast round trip to relay.bitmoot.xyz: the query
+ * resolves as soon as its EOSE arrives, instead of waiting for the
+ * slowest public relay in a fan-out. The fallback relays are consulted
+ * only when the hosted relay is unreachable or yields nothing — which
+ * also covers events that predate the hosted relay and standard-kinded
+ * data the wider network holds.
+ */
 export async function query(filter: Filter, maxWait?: number, relayUrls: string[] = relays()): Promise<Event[]> {
-  return getPool().querySync(relayUrls, filter, { maxWait });
+  const hostedIdx = relayUrls.indexOf(HOSTED_RELAY);
+  if (hostedIdx === -1 || relayUrls.length === 1) {
+    return getPool().querySync(relayUrls, filter, { maxWait });
+  }
+  const fallbacks = relayUrls.filter((_, i) => i !== hostedIdx);
+  let primary: Event[];
+  try {
+    primary = await getPool().querySync([HOSTED_RELAY], filter, {
+      maxWait: Math.min(maxWait ?? HOSTED_FIRST_WAIT_MS, HOSTED_FIRST_WAIT_MS),
+    });
+  } catch {
+    primary = [];
+  }
+  if (primary.length > 0) return primary;
+  return getPool().querySync(fallbacks, filter, { maxWait });
 }
 
 /** Query and return the newest matching event. */
