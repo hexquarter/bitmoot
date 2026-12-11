@@ -1,6 +1,6 @@
 import type { BreezSdk } from "@breeztech/breez-sdk-spark/web";
 import type { PaymentMethod } from "./org";
-import { payOrgLightningInvoice, sendUsdb, withdrawOnchain } from "./spark.ts";
+import { payOrgLightningInvoice, sendSatsToSparkAddress, sendUsdb, withdrawOnchain } from "./spark.ts";
 
 /** Platform fee charged on every approved payment, tiered like an exchange:
  *  1% on payments under a bitcoin — the day-to-day line — dropping to 0.3%
@@ -53,10 +53,10 @@ export function platformFeeDisplay(
 
 /**
  * Charge the platform fee from the same shared org wallet that made the
- * payment. A USDB fee needs a Spark destination; sats fees accept a Lightning
- * address or an on-chain address.
- */
-export async function payPlatformFee(
+ * payment. A USDB fee needs a Spark destination; sats fees accept a Spark
+ * address (Spark→Spark transfer), an on-chain address, or a Lightning
+ * invoice/address.
+ */export async function payPlatformFee(
   wallet: BreezSdk,
   method: PaymentMethod,
   amountSats?: number | null,
@@ -76,6 +76,12 @@ export async function payPlatformFee(
   const feeSats = platformFeeSats(amountSats);
   if (address.startsWith("bc1")) {
     return withdrawOnchain(wallet, address, feeSats);
+  }
+  // A Spark address receives the sats fee as a Spark→Spark transfer — cheap
+  // enough for the small day-to-day 1% fees that an L1 withdrawal would eat
+  // in miner fees. USDB fees use the same destination via sendUsdb.
+  if (address.startsWith("sp1")) {
+    return sendSatsToSparkAddress(wallet, address, feeSats);
   }
   // A BOLT-11 invoice commits to its own amount; a Lightning address needs
   // the computed fee passed in.
