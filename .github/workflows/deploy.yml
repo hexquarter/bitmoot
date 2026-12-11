@@ -1,7 +1,10 @@
 name: Deploy to GitHub Pages
 
+# Only after a green "Test" run on master — a red battery blocks the release.
 on:
-  push:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
     branches: [master]
   workflow_dispatch:
 
@@ -16,6 +19,9 @@ concurrency:
 
 jobs:
   build:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     env:
       # Optional override. Usually unnecessary: the base path is auto-detected
@@ -24,6 +30,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Build exactly the commit that passed the Test battery, not latest master.
+          ref: ${{ github.event.workflow_run.head_sha }}
 
       - name: Setup Node
         uses: actions/setup-node@v4

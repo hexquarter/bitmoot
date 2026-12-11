@@ -1,0 +1,37 @@
+# Keep dependencies current so `yarn audit --level high` in the Test workflow
+# stays green. Updates land as PRs and are gated by the full battery.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      # Batch dev-only churn so it doesn't flood the PR list. Production
+      # deps (@noble/*, @scure/*, nostr-tools, breez/spark, react-router)
+      # come through individually so every crypto/tooling bump is reviewable.
+      dev-dependencies:
+        dependency-type: development
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      dev-dependencies:
+        dependency-type: development
+  - package-ecosystem: npm
+    directory: /apps/coordinator-worker
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+  - package-ecosystem: npm
+    directory: /apps/coordinator
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

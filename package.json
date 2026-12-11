@@ -9,6 +9,11 @@
   "workspaces": [
     "apps/*"
   ],
+  "resolutions": {
+    "source-map-js": "^1.2.2",
+    "vitest": "^4.1.12",
+    "vite": "^8.0.14"
+  },
   "scripts": {
     "dev": "yarn workspace @bitmoot/web dev",
     "build": "yarn workspace @bitmoot/web build",
@@ -21,6 +26,8 @@
     "deploy:worker": "yarn workspace @bitmoot/coordinator-worker deploy",
     "test:protocol": "npx tsx scripts/threshold-ecdsa-test.ts",
     "test:coordinator": "npx tsx scripts/coordinator-e2e.ts",
+    "test:web": "yarn workspace @bitmoot/web test",
+    "test": "yarn test:protocol && yarn test:web",
     "screens": "npx tsx scripts/capture-screens.ts"
   },
   "devDependencies": {

@@ -12,6 +12,7 @@
     "build:pages": "yarn build && node ../../scripts/generate-404.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
+    "test": "vitest run",
     "preview:pages": "yarn build:pages && vite preview"
   },
   "dependencies": {
@@ -33,7 +34,7 @@
     "posthog-js": "^1.456.2",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
-    "react-router-dom": "^7.15.1",
+    "react-router-dom": "^7.18.7",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.3.0"
@@ -45,6 +46,7 @@
     "@types/react-dom": "^19.2.3",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.0.1",
+    "vitest": "^4.0.14",
     "eslint": "^10.3.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
