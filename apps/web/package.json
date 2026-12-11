@@ -18,7 +18,7 @@
   "dependencies": {
     "@breeztech/breez-sdk-spark": "^0.28.4",
     "@buildonspark/spark-sdk": "0.15.0",
-    "@noble/curves": "^1.9.7",
+    "@noble/curves": "^2.5.0",
     "@noble/hashes": "^2.4.0",
     "@radix-ui/react-slot": "^1.2.4",
     "@radix-ui/react-tooltip": "^1.2.8",
