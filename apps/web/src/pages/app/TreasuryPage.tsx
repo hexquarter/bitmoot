@@ -67,6 +67,10 @@ export function TreasuryPage() {
   const [dkgChecking, setDkgChecking] = useState(true);
   const [walletExists, setWalletExists] = useState<boolean | undefined>(undefined);
   const [unlockStep, setUnlockStep] = useState<string | null>(null);
+  /** Quorum-blocked connect: the async round is legitimately waiting for
+   *  the other member — shown as a gate with a manual Connect, never as an
+   *  endless spinner. */
+  const [walletGate, setWalletGate] = useState<{ firstTime: boolean } | null>(null);
   const [thresholdInput, setThresholdInput] = useState("");
   const [confirmRotate, setConfirmRotate] = useState(false);
 
@@ -98,7 +102,12 @@ export function TreasuryPage() {
     }
   };
 
-  const refresh = useCallback(async () => {
+  const sessionFlagKey = `bitmoot.walletsession.${org.orgPubkey ?? ""}`;
+  const sessionEstablishedBefore = (): boolean => {
+    try { return localStorage.getItem(sessionFlagKey) === "1"; } catch { return false; }
+  };
+
+  const refresh = useCallback(async (opts?: { auto?: boolean }) => {
     if (!canManage) return;
     setBusy("refresh");
     try {
@@ -106,7 +115,16 @@ export function TreasuryPage() {
       // on demand). Legacy orgs: the seed path. The progress callback drives
       // the status line — after a page refresh this re-opens the session
       // silently, so the steps must stay visible.
-      const wallet = await connectWithQuorumRetry((label) => setUnlockStep(label));
+      // AUTO (page load): a short retry — the round is ASYNC, so a solo
+      // session legitimately pends until the other member next comes
+      // online. Spinning forever on load is worse than handing the state
+      // back with a Connect button.
+      const wallet = await connectWithQuorumRetry(
+        (label) => setUnlockStep(label),
+        opts?.auto ? 2 : 4,
+      );
+      try { localStorage.setItem(sessionFlagKey, "1"); } catch { /* private mode */ }
+      setWalletGate(null);
       const [b, deposit, spark, lnAddr, txs] = await Promise.all([
         getOrgBalances(wallet),
         getOrgStaticDepositAddress(wallet),
@@ -121,18 +139,24 @@ export function TreasuryPage() {
       setLnUsername((current) => current || suggestLightningUsername(org.config?.name ?? ""));
       setTransfers(txs);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      if (/Round pending|Quorum refused|members must have/i.test(message)) {
+        // Expected async state, not an error: hand back a clear gate.
+        setWalletGate({ firstTime: !sessionEstablishedBefore() });
+      } else {
+        toast.error(message);
+      }
     } finally {
       setBusy(null);
       setUnlockStep(null);
     }
-  }, [canManage, org.config?.name]);
+  }, [canManage, org.config?.name, sessionFlagKey]);
 
   useEffect(() => {
     // Deferred to a microtask: state updates land outside the effect commit.
     // Council orgs: a held share is enough — the session opens on demand.
-    if (org.walletReady) void Promise.resolve().then(refresh);
-  }, [org.walletReady, refresh]);
+    if (org.walletReady && !walletGate) void Promise.resolve().then(() => refresh({ auto: true }));
+  }, [org.walletReady, refresh, walletGate]);
 
   // Pending founding ceremony? Show the DKG panel for creators and members
   // alike until the wallet exists. Both relay checks run in parallel; the
@@ -364,7 +388,7 @@ export function TreasuryPage() {
         {canManage ? (
           org.walletReady ? (
             <button
-              onClick={refresh}
+              onClick={() => void refresh()}
               disabled={busy === "refresh"}
               className="h-10 px-4 rounded-md border border-border bg-bg-elev-2/50 text-sm flex items-center gap-2 hover:border-border-bright transition"
             >
@@ -397,6 +421,27 @@ export function TreasuryPage() {
       )}
 
       {unlockStep && <DkgCheckingCard label={unlockStep} tag="COUNCIL WALLET" />}
+
+      {!unlockStep && walletGate && (
+        <div className="rounded-lg border border-[var(--yellow)]/30 bg-[var(--yellow)]/[0.05] p-5">
+          <div className="text-sm font-medium flex items-center gap-2">
+            <Lock className="h-4 w-4 text-[var(--yellow)]" /> Wallet session needs the council
+          </div>
+          <p className="mt-1.5 text-xs text-muted-foreground max-w-2xl">
+            {walletGate.firstTime
+              ? "This device has never opened the council wallet: the first handshake is a 2-of-2 round — both members need the app open once. After that, this device connects on its own."
+              : "Your wallet session is re-establishing. Rounds are asynchronous — the round is open on the relays and completes the moment the other member next comes online, no coordination needed."}
+          </p>
+          <button
+            onClick={() => { setWalletGate(null); void refresh(); }}
+            disabled={busy === "refresh"}
+            className="mt-3 h-9 px-4 rounded-md border border-border bg-bg-elev-2/50 text-sm flex items-center gap-2 hover:border-border-bright transition disabled:opacity-50"
+          >
+            <RefreshCw className={"h-3.5 w-3.5 " + (busy === "refresh" ? "animate-spin" : "")} />
+            {busy === "refresh" ? "Connecting…" : "Connect now"}
+          </button>
+        </div>
+      )}
 
       {!dkgPending && <OrgWalletNote org={org} />}
 
