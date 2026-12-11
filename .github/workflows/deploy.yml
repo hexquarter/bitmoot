@@ -29,7 +29,7 @@ jobs:
       BASE_PATH: ${{ vars.BASE_PATH }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Build exactly the commit that passed the Test battery, not latest master.
           ref: ${{ github.event.workflow_run.head_sha }}

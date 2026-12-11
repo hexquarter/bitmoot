@@ -28,7 +28,7 @@ jobs:
     name: Protocol battery
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22.13.0
@@ -42,7 +42,7 @@ jobs:
     env:
       VITE_BREEZ_API_KEY: ${{ secrets.VITE_BREEZ_API_KEY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22.13.0
@@ -58,7 +58,7 @@ jobs:
     name: Coordinator worker typecheck
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22.13.0
@@ -70,7 +70,7 @@ jobs:
     name: Coordinator e2e (live relay + coordinator)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22.13.0
@@ -94,7 +94,7 @@ jobs:
     name: Dependency audit (production)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22.13.0
