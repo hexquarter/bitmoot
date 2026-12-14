@@ -20,17 +20,18 @@
     "build:pages": "yarn workspace @bitmoot/web build:pages",
     "lint": "yarn workspace @bitmoot/web lint",
     "preview:pages": "yarn workspace @bitmoot/web preview:pages",
-    "relay": "npx tsx scripts/dev-relay.ts",
-    "coordinator": "npx tsx apps/coordinator/index.ts",
+    "relay": "tsx scripts/dev-relay.ts",
+    "coordinator": "tsx apps/coordinator/index.ts",
     "coordinator:worker": "yarn workspace @bitmoot/coordinator-worker dev",
     "deploy:worker": "yarn workspace @bitmoot/coordinator-worker deploy",
-    "test:protocol": "npx tsx scripts/threshold-ecdsa-test.ts",
-    "test:coordinator": "npx tsx scripts/coordinator-e2e.ts",
+    "test:protocol": "tsx scripts/threshold-ecdsa-test.ts",
+    "test:coordinator": "tsx scripts/coordinator-e2e.ts",
     "test:web": "yarn workspace @bitmoot/web test",
     "test": "yarn test:protocol && yarn test:web",
-    "screens": "npx tsx scripts/capture-screens.ts"
+    "screens": "tsx scripts/capture-screens.ts"
   },
   "devDependencies": {
-    "playwright": "^1.65.2"
+    "playwright": "^1.65.2",
+    "tsx": "^4.23.16"
   }
 }
