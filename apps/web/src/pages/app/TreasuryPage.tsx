@@ -10,9 +10,12 @@ import type { CouncilState } from "../../lib/council/committee";
 import {
   getOrgBalances, getOrgStaticDepositAddress, getOrgTransfers, getOrgSparkAddress,
   getOrgLightningAddress, registerOrgLightningAddress, suggestLightningUsername, formatUsdb,
+  getOrgWallet, USDB_TOKEN_ID,
   type OrgBalances, type OrgTransfer, type OrgLightningAddress,
 } from "../../lib/spark";
 import { fetchAddressBalance, fetchUtxos, explorerUiBase } from "../../lib/vault";
+import { AddressQr } from "../../components/AddressQr";
+import { useBtcUsd, satsToUsd } from "../../lib/pricestr";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
 import { DkgCeremonyPanel, DkgCheckingCard, DkgRepairPanel } from "../../components/DkgCeremonyPanel";
 
@@ -73,6 +76,9 @@ export function TreasuryPage() {
   const [walletGate, setWalletGate] = useState<{ firstTime: boolean } | null>(null);
   const [thresholdInput, setThresholdInput] = useState("");
   const [confirmRotate, setConfirmRotate] = useState(false);
+  /** BTC/USD from the signed PriceStr feed — null until a verified event arrives. */
+  const btcUsd = useBtcUsd();
+  const usd = (sats: bigint) => satsToUsd(sats, btcUsd);
 
   const hotCap = org.config?.hotCapSats;
 
@@ -157,6 +163,38 @@ export function TreasuryPage() {
     // Council orgs: a held share is enough — the session opens on demand.
     if (org.walletReady && !walletGate) void Promise.resolve().then(() => refresh({ auto: true }));
   }, [org.walletReady, refresh, walletGate]);
+
+  // Live incoming payments: the SDK fires an event per succeeded payment.
+  // Toast every new INCOMING payment and pull it into the activity list, so
+  // an admin watching the treasury sees money arrive without refreshing.
+  useEffect(() => {
+    if (!org.walletReady || !canManage) return;
+    const wallet = getOrgWallet();
+    if (!wallet) return;
+    let listenerId: string | null = null;
+    let cancelled = false;
+    void wallet
+      .addEventListener({
+        onEvent(e) {
+          if (e.type !== "paymentSucceeded") return;
+          const payment = e.payment;
+          if (payment.paymentType !== "receive") return;
+          const isUsdb = payment.details?.type === "token"
+            && payment.details.metadata?.identifier === USDB_TOKEN_ID;
+          const amount = isUsdb ? `${formatUsdb(payment.amount)} USDB` : `${Number(payment.amount).toLocaleString("en-US")} sats`;
+          toast.success(`Treasury received ${amount}`);
+          void refresh({ auto: true });
+        },
+      })
+      .then((id) => {
+        if (cancelled) void wallet.removeEventListener(id);
+        else listenerId = id;
+      });
+    return () => {
+      cancelled = true;
+      if (listenerId != null) void wallet.removeEventListener(listenerId);
+    };
+  }, [org.walletReady, canManage, refresh]);
 
   // Pending founding ceremony? Show the DKG panel for creators and members
   // alike until the wallet exists. Both relay checks run in parallel; the
@@ -476,7 +514,7 @@ export function TreasuryPage() {
 
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-          Total treasury · {canManage && org.walletReady ? `₿ ${(Number(total) / 1e8).toFixed(4)}` : "admins only"}
+          Total treasury · {canManage && org.walletReady ? `₿ ${(Number(total) / 1e8).toFixed(4)}${usd(total) ? ` ≈ ${usd(total)}` : ""}` : "admins only"}
         </div>
       </div>
 
@@ -512,7 +550,9 @@ export function TreasuryPage() {
               {canManage ? (org.walletReady ? `₿ ${(Number(balances?.sats ?? 0n) / 1e8).toFixed(4)}` : "locked") : "—"}
             </div>
             <div className="text-xs text-muted-foreground font-mono">
-              {balances ? `${fmtSats(balances.sats)} sats · ${formatUsdb(balances.usdb)} USDB` : "unlock to see balances"}
+              {balances
+                ? `${fmtSats(balances.sats)} sats · ${formatUsdb(balances.usdb)} USDB${usd(balances.sats) ? ` · ≈ ${usd(balances.sats)}` : ""}`
+                : "unlock to see balances"}
             </div>
 
             {canManage && (
@@ -585,9 +625,12 @@ export function TreasuryPage() {
                       </div>
                       <div className="mt-1 font-mono text-[11px] break-all">{sparkAddress ?? "—"}</div>
                       {sparkAddress && (
-                        <button onClick={() => copy(sparkAddress)} className="mt-1 text-[11px] text-primary hover:underline flex items-center gap-1">
-                          <Copy className="h-3 w-3" /> Copy
-                        </button>
+                        <div className="mt-1 flex items-center gap-3">
+                          <button onClick={() => copy(sparkAddress)} className="text-[11px] text-primary hover:underline flex items-center gap-1">
+                            <Copy className="h-3 w-3" /> Copy
+                          </button>
+                          <AddressQr address={sparkAddress} kind="spark" label="Spark address" />
+                        </div>
                       )}
                     </div>
                     <div>
@@ -596,9 +639,12 @@ export function TreasuryPage() {
                       </div>
                       <div className="mt-1 font-mono text-[11px] break-all">{depositAddress ?? "—"}</div>
                       {depositAddress && (
-                        <button onClick={() => copy(depositAddress)} className="mt-1 text-[11px] text-primary hover:underline flex items-center gap-1">
-                          <Copy className="h-3 w-3" /> Copy
-                        </button>
+                        <div className="mt-1 flex items-center gap-3">
+                          <button onClick={() => copy(depositAddress)} className="text-[11px] text-primary hover:underline flex items-center gap-1">
+                            <Copy className="h-3 w-3" /> Copy
+                          </button>
+                          <AddressQr address={depositAddress} kind="onchain" label="L1 deposit address" />
+                        </div>
                       )}
                     </div>
                     <div>
@@ -612,6 +658,7 @@ export function TreasuryPage() {
                             <button onClick={() => copy(lightningAddr.address)} className="text-[11px] text-primary hover:underline flex items-center gap-1">
                               <Copy className="h-3 w-3" /> Copy
                             </button>
+                            <AddressQr address={lightningAddr.address} kind="lightning" label="Lightning address" />
                             <button
                               onClick={removeLnAddress}
                               disabled={busy === "lnaddr-del"}
@@ -680,7 +727,9 @@ export function TreasuryPage() {
             {vaultBalance !== null ? `₿ ${(Number(vaultBalance) / 1e8).toFixed(4)}` : "—"}
           </div>
           <div className="text-xs text-muted-foreground font-mono">
-            {vaultBalance !== null ? `${fmtSats(vaultBalance)} sats · ${utxoCount} UTXO${utxoCount === 1 ? "" : "s"}` : "vault incomplete"}
+            {vaultBalance !== null
+              ? `${fmtSats(vaultBalance)} sats${usd(vaultBalance) ? ` · ≈ ${usd(vaultBalance)}` : ""} · ${utxoCount} UTXO${utxoCount === 1 ? "" : "s"}`
+              : "vault incomplete"}
           </div>
           <div className="font-mono text-[12px] space-y-2 border-t border-border pt-3">
             <div className="flex justify-between"><span className="text-muted-foreground">Script</span><span>Taproot {org.config?.threshold ?? "–"}-of-{org.config?.vaultSigners.length ?? "–"}</span></div>
