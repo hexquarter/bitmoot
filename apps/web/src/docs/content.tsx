@@ -266,7 +266,7 @@ const PAGES: DocPage[] = [
               </tbody>
             </table>
             <p>
-              The fee is computed identically on every member device, <b>shown on the proposal before the vote</b>, and re-checked by every member during the quorum round — a proposal whose fee doesn't match its own arithmetic fails verification. It's paid in bitcoin (or the USDB equivalent) from the org's own wallet, at the moment the payment settles.
+              The fee is computed identically on every member device, <b>shown on the proposal before the vote</b>, and re-checked by every member during the quorum round — a proposal whose fee doesn't match its own arithmetic fails verification. It is <b>deducted from the approved amount</b> — the recipient receives the payment net of the fee, and the org wallet never pays out more than the amount the council approved. The fee is collected by HexQuarter as the operator of the hosted network, at the moment the payment settles.
             </p>
             <p>
               The tier is the incentive made explicit: the more you move per payment, the less each sat costs to move. Day-to-day payments pay 1% — still a third of what a payment processor takes — and vault-scale transfers drop to the standard DEX taker rate.
@@ -439,7 +439,7 @@ const PAGES: DocPage[] = [
         body: (
           <>
             <p>
-              Outbound payments carry a <b>tiered protocol fee: 1% on payments under a bitcoin, 0.3% on a bitcoin and up, capped at 1,000,000 sats (500 USDB)</b> per payment. It is computed identically on every device, shown on the proposal, and checked by every member during the quorum round — a proposal whose fee doesn't match its own arithmetic fails verification.
+              Outbound payments carry a <b>tiered protocol fee: 1% on payments under a bitcoin, 0.3% on a bitcoin and up, capped at 1,000,000 sats (500 USDB)</b> per payment. It is computed identically on every device, shown on the proposal, and checked by every member during the quorum round — a proposal whose fee doesn't match its own arithmetic fails verification. The fee is <b>deducted from the approved amount</b>: the recipient receives the payment net of the fee, so the wallet holding exactly the approved amount can always execute.
             </p>
             <p>
               The cap is the point: it makes deep-storage sweeps economically rational (a $2M vault sweep pays the same as a $4k lightning payout), while small payments stay proportional. Fees are paid in bitcoin. Nothing else is ever charged — joining, governing and holding are free.

@@ -1,4 +1,5 @@
 import type { BreezSdk, OnchainConfirmationSpeed, Payment } from "@breeztech/breez-sdk-spark/web";
+import { feeCommittedByInvoice, netOfFeeSats, netOfFeeUsdb } from "./fees-math.ts";
 import { isOrgAdmin } from "./org.ts";
 import { getSettings } from "./settings.ts";
 
@@ -506,18 +507,29 @@ function amountCheck(claims: PaymentExecutionClaims, transfer: OrgTransfer): Exe
   const label = "amount matches the proposal";
   if (claims.method === "usdb") {
     if (claims.amountUsd == null) return { label, ok: null, note: "amount not recorded in the proposal" };
-    // Same units formula the sender used (sendUsdb) — equal by construction
-    // when the proposal's amount was honoured.
-    const expected = BigInt(Math.round(claims.amountUsd * 10 ** USDB_DECIMALS));
-    return { label, ok: transfer.amount === expected, note: formatUsdb(transfer.amount) };
+    // The fee is deducted from the approved amount: the recipient transfer
+    // is the proposal amount NET of the fee (the fee goes out separately to
+    // the platform address). Same units formula the sender used (sendUsdb).
+    const expected = BigInt(Math.round(netOfFeeUsdb(claims.amountUsd) * 10 ** USDB_DECIMALS));
+    return {
+      label: "amount matches the proposal (net of fee)",
+      ok: transfer.amount === expected,
+      note: formatUsdb(transfer.amount),
+    };
   }
   if (claims.method === "lightning" && claims.amountSats == null) {
     return { label, ok: null, note: "amount was fixed by the invoice itself" };
   }
   if (claims.amountSats == null) return { label, ok: null, note: "amount not recorded in the proposal" };
+  // A fixed BOLT-11 invoice commits its own amount — it cannot be
+  // short-paid, so it is checked at full face value. Every other rail
+  // carries the proposal amount net of the protocol fee.
+  const expected = feeCommittedByInvoice(claims.payee ?? "")
+    ? BigInt(Math.round(claims.amountSats))
+    : BigInt(Math.round(netOfFeeSats(claims.amountSats)));
   return {
-    label,
-    ok: transfer.amount === BigInt(Math.round(claims.amountSats)),
+    label: expected === BigInt(Math.round(claims.amountSats)) ? label : "amount matches the proposal (net of fee)",
+    ok: transfer.amount === expected,
     note: `${Number(transfer.amount).toLocaleString("en-US")} sats`,
   };
 }

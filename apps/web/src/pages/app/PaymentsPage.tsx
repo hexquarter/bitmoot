@@ -6,7 +6,7 @@ import {
   Receipt, CheckCircle2, ArrowRight,
 } from "lucide-react";
 import { executeApprovedPayment } from "../../lib/autoPay";
-import { payPlatformFee, platformFeeDisplay } from "../../lib/fees";
+import { payPlatformFee, platformFeeDisplay, feeCommittedByInvoice, netOfFeeSats, netOfFeeUsdb } from "../../lib/fees";
 import {
   approvedPaymentProposals, exceedsOperationalCap, orgWalletSeed, paymentMatchesProposal, proposalPaymentMethod,
   recordPaymentExecution, requireApprovedPayment, unlockTreasury, useOrg,
@@ -306,11 +306,19 @@ export function PaymentsPage() {
     selectedApproved &&
     runApprovedPayment("pay", "Invoice paid", invoice.trim(), undefined, async () => {
       const wallet = await connectActiveOrgWallet();
+      // A fixed BOLT-11 invoice commits its own amount; a Lightning address
+      // lets us set it — pay net of the fee, which is deducted from the
+      // approved amount.
+      const net = feeCommittedByInvoice(invoice.trim())
+        ? undefined
+        : selectedApproved?.amountSats != null
+          ? netOfFeeSats(selectedApproved.amountSats)
+          : undefined;
       const paid = await payOrgLightningInvoice(
         wallet,
         invoice.trim(),
         maxFee ? Number(maxFee) : undefined,
-        selectedApproved?.amountSats ?? undefined,
+        net ?? selectedApproved?.amountSats ?? undefined,
       );
       return paid.id;
     });
@@ -330,14 +338,18 @@ export function PaymentsPage() {
     selectedApproved &&
     runApprovedPayment("usdb", "USDB sent", usdbAddress.trim(), Number(usdbAmount), async () => {
       const wallet = await connectActiveOrgWallet();
-      return sendUsdb(wallet, usdbAddress.trim(), Number(usdbAmount));
+      // Fee deducted from the approved amount — recipient gets the net.
+      const net = selectedApproved?.amountUsd != null ? netOfFeeUsdb(selectedApproved.amountUsd) : Number(usdbAmount);
+      return sendUsdb(wallet, usdbAddress.trim(), net);
     });
 
   const withdraw = () =>
     selectedApproved &&
     runApprovedPayment("onchain", "Withdrawal requested", btcAddress.trim(), Number(btcAmount), async () => {
       const wallet = await connectActiveOrgWallet();
-      return withdrawOnchain(wallet, btcAddress.trim(), Number(btcAmount));
+      // Fee deducted from the approved amount — recipient gets the net.
+      const net = selectedApproved?.amountSats != null ? netOfFeeSats(selectedApproved.amountSats) : Number(btcAmount);
+      return withdrawOnchain(wallet, btcAddress.trim(), net);
     });
 
   const inputCls =

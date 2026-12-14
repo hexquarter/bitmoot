@@ -173,7 +173,7 @@ export function TermsPage() {
 
       <Section id="fees" title="3. Fees">
         <p>
-          Joining, governing, holding and self-hosting are free — there is no subscription and no engagement. The protocol fee applies to <b>outbound payments</b> made through the org wallet: <b>1% on payments under one bitcoin, 0.3% on payments of one bitcoin or more, always capped at 1,000,000 sats</b> per payment (the USDB equivalent applies to USDB transfers). The fee is shown on every proposal before the vote, is paid in bitcoin from the org's own wallet, and is collected by HexQuarter as the operator of the hosted network.
+          Joining, governing, holding and self-hosting are free — there is no subscription and no engagement. The protocol fee applies to <b>outbound payments</b> made through the org wallet: <b>1% on payments under one bitcoin, 0.3% on payments of one bitcoin or more, always capped at 1,000,000 sats</b> per payment (the USDB equivalent applies to USDB transfers). The fee is shown on every proposal before the vote, is paid in bitcoin from the org's own wallet <b>by deduction from the approved amount</b> (the recipient receives the payment net of the fee), and is collected by HexQuarter as the operator of the hosted network.
         </p>
         <p>
           The fee schedule may change; changes take effect when published on this page and in the app. You are never charged retroactively: the fee in force for a given payment is the one displayed on the proposal that authorizes it — every payment is priced before it is signed. Network fees (Lightning routing, on-chain miner fees) are separate and paid to the networks, not to us.

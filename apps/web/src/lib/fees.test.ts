@@ -5,6 +5,9 @@ import {
   PLATFORM_FEE_TIER_RATE,
   PLATFORM_FEE_TIER_THRESHOLD_SATS,
   PLATFORM_FEE_TIER_USD,
+  feeCommittedByInvoice,
+  netOfFeeSats,
+  netOfFeeUsdb,
   platformFeeDisplay,
   platformFeeSats,
   platformFeeUsdb,
@@ -141,6 +144,35 @@ describe("sats/USDB fee agreement", () => {
   });
 });
 
+describe("net-of-fee amounts", () => {
+  it("recipient receives the approved amount minus the fee — the wallet never needs more than approved", () => {
+    expect(netOfFeeSats(BTC / 100)).toBe(990_000); // 1% → recipient gets 990k of 1M
+    expect(netOfFeeSats(BTC)).toBe(BTC - 300_000);
+    expect(netOfFeeSats(100 * BTC)).toBe(100 * BTC - PLATFORM_FEE_CAP_SATS);
+    expect(netOfFeeSats(1)).toBe(0); // fee floor eats a 1-sat payment
+    expect(netOfFeeUsdb(100)).toBeCloseTo(99, 10);
+    expect(netOfFeeUsdb(50_000)).toBeCloseTo(49_850, 10);
+    expect(netOfFeeUsdb(1_000_000)).toBeCloseTo(999_500, 10); // cap
+  });
+
+  it("total debited (net + fee) equals the approved amount exactly", () => {
+    for (let sats = 1; sats <= 250 * BTC; sats += 111_111) {
+      expect(netOfFeeSats(sats) + platformFeeSats(sats)).toBe(sats);
+    }
+    for (let usd = 1; usd <= 1_500_000; usd += 997) {
+      expect(netOfFeeUsdb(usd) + platformFeeUsdb(usd)).toBeCloseTo(usd, 6);
+    }
+  });
+
+  it("a fixed BOLT-11 invoice cannot be short-paid; other rails can", () => {
+    expect(feeCommittedByInvoice("lnbc1m…")).toBe(true);
+    expect(feeCommittedByInvoice("lntb1m…")).toBe(true);
+    expect(feeCommittedByInvoice("treasury@bitmoot.xyz")).toBe(false);
+    expect(feeCommittedByInvoice("sp1abc")).toBe(false);
+    expect(feeCommittedByInvoice("bc1abc")).toBe(false);
+  });
+});
+
 describe("platformFeeDisplay", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -152,17 +184,17 @@ describe("platformFeeDisplay", () => {
     expect(platformFeeDisplay(null, null, null)).toBeNull();
   });
 
-  it("formats the sats fee exactly as computed", () => {
+  it("formats the sats fee exactly as computed, as included in the amount", () => {
     vi.stubEnv("VITE_PLATFORM_FEE_ADDRESS", "sp1test");
-    expect(platformFeeDisplay("lightning", BTC + 3, null)).toBe("300,000 sats fee");
-    expect(platformFeeDisplay("onchain", 100 * BTC, null)).toBe("1,000,000 sats fee");
+    expect(platformFeeDisplay("lightning", BTC + 3, null)).toBe("incl. 300,000 sats fee");
+    expect(platformFeeDisplay("onchain", 100 * BTC, null)).toBe("incl. 1,000,000 sats fee");
     expect(platformFeeDisplay("lightning", null, null)).toBeNull();
   });
 
-  it("formats the USDB fee to two decimals", () => {
+  it("formats the USDB fee to two decimals, as included in the amount", () => {
     vi.stubEnv("VITE_PLATFORM_FEE_ADDRESS", "sp1test");
-    expect(platformFeeDisplay("usdb", null, 100)).toBe("1.00 USDB fee");
-    expect(platformFeeDisplay("usdb", null, 100_000)).toBe("300.00 USDB fee");
+    expect(platformFeeDisplay("usdb", null, 100)).toBe("incl. 1.00 USDB fee");
+    expect(platformFeeDisplay("usdb", null, 100_000)).toBe("incl. 300.00 USDB fee");
     expect(platformFeeDisplay("usdb", null, null)).toBeNull();
   });
 });
