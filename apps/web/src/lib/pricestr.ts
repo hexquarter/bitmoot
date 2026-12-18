@@ -124,6 +124,7 @@ export function satsToUsd(sats: bigint | number, price: BtcUsd | null): string |
   return usd.toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: usd < 100 ? 2 : 0,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   });
 }

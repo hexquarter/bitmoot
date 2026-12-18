@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
-  ArrowUpRight, ArrowDownRight, Copy, ExternalLink, Shield, Zap, Lock, Unlock, RefreshCw, Vault, Flame, Send,
+  ArrowUpRight, ArrowDownRight, Copy, ExternalLink, Shield, Zap, Lock, Unlock, RefreshCw, Flame, Send,
 } from "lucide-react";
 import { useOrg, unlockTreasury, sweepExcessToVault, updateTreasuryPolicy, advanceVaultMigration, proposeConfigChange } from "../../lib/org";
 import { connectActiveOrgWallet, isCouncilWalletOrg } from "../../lib/council/session";
@@ -25,6 +25,22 @@ const VAULT_POLL_MS = 30_000;
 
 function fmtSats(n: bigint): string {
   return Number(n).toLocaleString("en-US");
+}
+
+/** ₿ display with trailing zeros trimmed — 284700000 sats → "2.847". */
+function fmtBtc(n: bigint): string {
+  return (Number(n) / 1e8).toFixed(4).replace(/\.?0+$/, "");
+}
+
+function timeAgo(epochSeconds: number): string {
+  if (!epochSeconds) return "";
+  const secs = Math.max(0, Math.floor(Date.now() / 1000) - epochSeconds);
+  if (secs < 60) return "just now";
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
 }
 
 function copy(text: string) {
@@ -326,7 +342,15 @@ export function TreasuryPage() {
     }
   };
 
-  const usdbMovements = transfers.filter((t) => t.token === "USDB");
+  /** The unified transaction list: last 30 days, newest first. `nowSec`
+   *  resolves after mount — rendering filters nothing until it lands. */
+  const [nowSec, setNowSec] = useState<number | null>(null);
+  useEffect(() => {
+    void Promise.resolve().then(() => setNowSec(Math.floor(Date.now() / 1000)));
+  }, []);
+  const recentTransfers = transfers.filter(
+    (t) => !t.createdAt || nowSec == null || t.createdAt >= nowSec - 30 * 24 * 60 * 60,
+  );
   const [councilInfo, setCouncilInfo] = useState<CouncilState | null>(null);
   useEffect(() => {
     let active = true;
@@ -398,8 +422,7 @@ export function TreasuryPage() {
         <div>
           <h1 className="text-2xl md:text-3xl font-serif italic">Treasury</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Two pools: an operational Spark wallet for frequent payments, and an {" "}
-            {org.config?.threshold ?? "M"}-of-{org.config?.vaultSigners.length ?? "N"} multisig reserve for storage.
+            Self-custodial. No bridges. {org.config?.threshold ?? "M"}-of-{org.config?.vaultSigners.length ?? "N"} multisig vault.
           </p>
         </div>
         {canManage ? (
@@ -491,107 +514,76 @@ export function TreasuryPage() {
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-4 flex-wrap">
-        <div className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-          Total treasury · {canManage && org.walletReady ? `₿ ${(Number(total) / 1e8).toFixed(4)}${usd(total) ? ` ≈ ${usd(total)}` : ""}` : "admins only"}
-        </div>
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-4">
-        {/* ---------------------------------------------------------------
-            Operational pool — hot Spark wallet for frequent payments.
-            Its control is single-key, so its holdings are capped.
-        ---------------------------------------------------------------- */}
-        <div className="rounded-lg border border-border bg-gradient-to-br from-bg-elev-1 to-bg-elev-2/30 p-6 relative overflow-hidden">
-          <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full bg-primary/10 blur-3xl" />
-          <div className="relative space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-                <Zap className="h-3.5 w-3.5 text-[var(--yellow)]" /> Council wallet · Spark
+      {/* ----------------------------------------------------------------
+          Hero balance + vault details — the mock's two-card top row.
+      ---------------------------------------------------------------- */}
+      <div className="grid lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 rounded-lg border border-border bg-gradient-to-br from-bg-elev-1 to-bg-elev-2/30 p-6 relative overflow-hidden">
+          <div className="absolute -top-20 -right-20 w-72 h-72 rounded-full bg-primary/10 blur-3xl" />
+          <div className="relative space-y-5">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
+                Total balance
               </div>
-              <span className="rounded border border-[var(--yellow)]/40 bg-[var(--yellow)]/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[var(--yellow)]">
-                hot · instant · M-of-N
-              </span>
+              {councilInfo && (
+                <span className="rounded border border-border bg-bg-elev-2/60 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  {councilInfo.threshold}-of-{councilInfo.members.length} quorum · gen {councilInfo.generation}
+                </span>
+              )}
             </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              For frequent payments: Lightning, Spark transfers and USDB — instant, and
-              quorum-gated: every payment needs live approval from M council members. No seed
-              exists on any device. Hold only the operational cap; excess sweeps to the vault.
-            </p>
-            {councilInfo && (
-              <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-md border border-border bg-bg-elev-2/50 px-3 py-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                <span>gen {councilInfo.generation}</span>
-                <span>{councilInfo.threshold}-of-{councilInfo.members.length} quorum</span>
-                <span>{councilInfo.members.length} members</span>
-              </div>
-            )}
-            <div className="text-4xl font-mono font-semibold tracking-tight">
-              {canManage ? (org.walletReady ? `₿ ${(Number(balances?.sats ?? 0n) / 1e8).toFixed(4)}` : "locked") : "—"}
-            </div>
-            <div className="text-xs text-muted-foreground font-mono">
-              {balances
-                ? `${fmtSats(balances.sats)} sats · ${formatUsdb(balances.usdb)} USDB${usd(balances.sats) ? ` · ≈ ${usd(balances.sats)}` : ""}`
-                : "unlock to see balances"}
-            </div>
-
-            {canManage && (
-              <div className="rounded-md border border-border bg-bg-elev-2/50 p-3 space-y-2">
-                <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
-                  Operational cap
+            {canManage && org.walletReady ? (
+              <>
+                <div className="flex items-baseline gap-3">
+                  <span className="text-2xl text-primary font-serif">₿</span>
+                  <span className="text-6xl font-mono font-semibold tracking-tight leading-none">
+                    {fmtBtc(total)}
+                  </span>
                 </div>
-                {org.walletReady ? (
-                  <div className="flex gap-2">
-                    <input
-                      value={capInput}
-                      onChange={(e) => setCapInput(e.target.value)}
-                      placeholder="e.g. 50000 sats kept spendable"
-                      inputMode="numeric"
-                      className="h-9 min-w-0 flex-1 rounded-md border border-border bg-background px-3 font-mono text-xs focus:outline-none focus:border-primary/60"
-                    />
-                    <button
-                      onClick={saveCap}
-                      disabled={busy === "cap"}
-                      className="h-9 shrink-0 px-3 rounded-md border border-border text-xs text-primary hover:border-border-bright transition disabled:opacity-50"
-                    >
-                      {busy === "cap" ? "Saving…" : "Save cap"}
-                    </button>
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-muted-foreground">
-                    {hotCap != null ? `${fmtSats(BigInt(hotCap))} sats cap · unlock to change` : "no cap set · unlock to configure"}
-                  </div>
-                )}
-                <p className="text-[10px] leading-relaxed text-muted-foreground-2">
-                  Hot payments above this cap are refused and must settle through the reserve vault with a
-                  passed on-chain proposal{hotCap == null ? " — no cap is set yet" : ""}.
-                </p>
-                {excess > 0n && (
-                  <button
-                    onClick={sweep}
-                    disabled={busy === "sweep" || !org.vaultComplete}
-                    title={!org.vaultComplete ? "Reserve vault is not ready yet" : undefined}
-                    className="h-9 px-3 rounded-md bg-primary text-primary-foreground text-xs font-medium flex items-center gap-2 hover:opacity-90 transition disabled:opacity-50"
-                  >
-                    <Shield className="h-3.5 w-3.5" />
-                    {busy === "sweep" ? "Sweeping…" : `Sweep ${fmtSats(excess)} sats to reserve`}
-                  </button>
-                )}
+                <div className="text-sm text-muted-foreground font-mono">
+                  {usd(total) ? `= ${usd(total)} USD` : `${fmtSats(total)} sats`}
+                  {balances ? ` · operational ${formatUsdb(balances.usdb)} USDB` : ""}
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-3 py-3">
+                <Lock className="h-5 w-5 text-muted-foreground" />
+                <span className="text-2xl font-mono text-muted-foreground">
+                  {canManage ? "locked" : "admins only"}
+                </span>
               </div>
             )}
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => setShowReceive((v) => !v)}
-                className="h-9 px-3 rounded-md border border-border bg-bg-elev-2/50 text-xs flex items-center gap-2 hover:border-border-bright transition"
-              >
-                <ArrowDownRight className="h-3.5 w-3.5" /> {showReceive ? "Hide addresses" : "Receive"}
-              </button>
+
+            <div className="flex flex-wrap gap-2.5">
               <Link
                 to="/app/payments"
                 title="Send a payment from the operational wallet"
-                className="h-9 px-3 rounded-md border border-border bg-bg-elev-2/50 text-xs flex items-center gap-2 hover:border-border-bright transition"
+                className="h-10 px-5 rounded-md bg-primary text-primary-foreground text-sm font-medium flex items-center gap-2 hover:opacity-90 transition"
               >
-                <Zap className="h-3.5 w-3.5 text-[var(--yellow)]" /> Pay
+                <Send className="h-4 w-4" /> Send
               </Link>
+              <button
+                onClick={() => setShowReceive((v) => !v)}
+                className="h-10 px-5 rounded-md border border-border bg-bg-elev-2/60 text-sm flex items-center gap-2 hover:border-border-bright transition"
+              >
+                <ArrowDownRight className="h-4 w-4" /> Receive
+              </button>
+              <Link
+                to="/app/payments"
+                title="Lightning payments from the operational wallet"
+                className="h-10 px-5 rounded-md border border-border bg-bg-elev-2/60 text-sm flex items-center gap-2 hover:border-border-bright transition"
+              >
+                <Zap className="h-4 w-4 text-[var(--yellow)]" /> Lightning
+              </Link>
+              {canManage && org.walletReady && (
+                <button
+                  onClick={() => void refresh()}
+                  disabled={busy === "refresh"}
+                  title="Refresh balances"
+                  className="h-10 px-4 rounded-md border border-border bg-bg-elev-2/60 text-sm text-muted-foreground flex items-center gap-2 hover:border-border-bright transition disabled:opacity-50"
+                >
+                  <RefreshCw className={"h-4 w-4 " + (busy === "refresh" ? "animate-spin" : "")} />
+                </button>
+              )}
             </div>
 
             {showReceive && (
@@ -621,94 +613,115 @@ export function TreasuryPage() {
                 )}
               </div>
             )}
+
+            {canManage && org.walletReady && (
+              <div className="rounded-md border border-border bg-bg-elev-2/40 px-3 py-2.5 flex items-center gap-3 flex-wrap text-[11px] font-mono">
+                <span className="text-muted-foreground">Operational</span>
+                <span>{balances ? `${fmtSats(balances.sats)} sats` : "—"}</span>
+                <span className="text-muted-foreground">·</span>
+                <span>
+                  cap{" "}
+                  {org.walletReady ? (
+                    <>
+                      <input
+                        value={capInput}
+                        onChange={(e) => setCapInput(e.target.value)}
+                        inputMode="numeric"
+                        className="h-6 w-24 rounded border border-border bg-background px-2 font-mono text-[11px] focus:outline-none focus:border-primary/60"
+                      />{" "}
+                      <button
+                        onClick={saveCap}
+                        disabled={busy === "cap"}
+                        className="text-primary hover:underline disabled:opacity-50"
+                      >
+                        {busy === "cap" ? "Saving…" : "save"}
+                      </button>
+                    </>
+                  ) : hotCap != null ? (
+                    `${fmtSats(BigInt(hotCap))} sats`
+                  ) : (
+                    "not set"
+                  )}
+                </span>
+                {excess > 0n && (
+                  <button
+                    onClick={sweep}
+                    disabled={busy === "sweep" || !org.vaultComplete}
+                    title={!org.vaultComplete ? "Reserve vault is not ready yet" : "Sweep the excess to the reserve vault"}
+                    className="text-primary hover:underline disabled:opacity-50"
+                  >
+                    {busy === "sweep" ? "Sweeping…" : `sweep ${fmtSats(excess)} sats to vault`}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* ---------------------------------------------------------------
-            Reserve pool — cold L1 multisig for storage. No single admin
-            can withdraw: every spend needs a passed proposal + M-of-N sigs.
-        ---------------------------------------------------------------- */}
-        <div className="rounded-lg border border-[var(--green)]/25 bg-[var(--green)]/[0.03] p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-              <Vault className="h-3.5 w-3.5 text-[var(--green)]" /> Reserve vault · L1 multisig
-            </div>
-            <span className="rounded border border-[var(--green)]/40 bg-[var(--green)]/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[var(--green)]">
-              cold · storage
-            </span>
+        {/* Vault details */}
+        <div className="rounded-lg border border-border bg-bg-elev-1/60 p-6 space-y-4">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <Shield className="h-4 w-4 text-[var(--green)]" /> Vault details
           </div>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            For long-term storage. <strong className="text-foreground">No single admin can withdraw anything</strong> —
-            every vault payment needs a passed proposal and {org.config?.threshold ?? "M"}-of-{org.config?.vaultSigners.length ?? "N"} co-signatures.
-          </p>
-          <div className="text-4xl font-mono font-semibold tracking-tight">
-            {vaultBalance !== null ? `₿ ${(Number(vaultBalance) / 1e8).toFixed(4)}` : "—"}
+          <div className="font-mono text-[12px] space-y-2.5">
+            <div className="flex justify-between gap-4"><span className="text-muted-foreground">Type</span><span>Multisig vault</span></div>
+            <div className="flex justify-between gap-4"><span className="text-muted-foreground">Threshold</span><span>{org.config?.threshold ?? "–"}-of-{org.config?.vaultSigners.length ?? "–"}</span></div>
+            <div className="flex justify-between gap-4"><span className="text-muted-foreground">UTXOs</span><span>{utxoCount}</span></div>
+            <div className="flex justify-between gap-4"><span className="text-muted-foreground">Balance</span><span>{vaultBalance !== null ? `₿ ${(Number(vaultBalance) / 1e8).toFixed(4)}` : "—"}</span></div>
           </div>
-          <div className="text-xs text-muted-foreground font-mono">
-            {vaultBalance !== null
-              ? `${fmtSats(vaultBalance)} sats${usd(vaultBalance) ? ` · ≈ ${usd(vaultBalance)}` : ""} · ${utxoCount} UTXO${utxoCount === 1 ? "" : "s"}`
-              : "vault incomplete"}
-          </div>
-          <div className="font-mono text-[12px] space-y-2 border-t border-border pt-3">
-            <div className="flex justify-between"><span className="text-muted-foreground">Script</span><span>Taproot {org.config?.threshold ?? "–"}-of-{org.config?.vaultSigners.length ?? "–"}</span></div>
-            <div className="flex justify-between items-center gap-2">
-              <span className="text-muted-foreground shrink-0">Address</span>
-              <code className="font-mono text-[11px] truncate">{org.vault?.address ?? "vault incomplete"}</code>
-            </div>
-          </div>
-          {canManage && org.vaultComplete && (
-            <div className="rounded-md border border-border bg-bg-elev-2/50 p-3 space-y-2">
-              <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
-                Change threshold
+          {org.vault && (
+            <div className="rounded-md border border-border bg-bg-elev-2/50 px-3 py-2.5 flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="text-[9px] font-mono uppercase tracking-wider text-muted-foreground-2">Address</div>
+                <code className="font-mono text-[11px] truncate block">{org.vault.address}</code>
               </div>
-              <div className="flex gap-2">
-                <input
-                  value={thresholdInput}
-                  onChange={(e) => setThresholdInput(e.target.value)}
-                  inputMode="numeric"
-                  className="h-9 min-w-0 w-24 rounded-md border border-border bg-background px-3 font-mono text-xs focus:outline-none focus:border-primary/60"
-                />
-                <button
-                  onClick={proposeThreshold}
-                  disabled={busy === "threshold"}
-                  className="h-9 shrink-0 px-3 rounded-md border border-border text-xs text-primary hover:border-border-bright transition disabled:opacity-50"
-                >
-                  {busy === "threshold" ? "Proposing…" : "Propose change"}
-                </button>
-              </div>
-              <p className="text-[10px] leading-relaxed text-muted-foreground-2">
-                Creates a voted proposal; it applies automatically when it gathers the current threshold of
-                yes-votes. Changing the threshold (or the signer set) derives a new vault address — any funds left
-                on the old one become sweepable below.
-              </p>
+              <button
+                onClick={() => copy(org.vault!.address)}
+                title="Copy vault address"
+                className="text-muted-foreground hover:text-primary transition"
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </button>
+              <button
+                onClick={() => window.open(explorerUiBase() + "/address/" + org.vault!.address, "_blank")}
+                title="View on explorer"
+                className="text-muted-foreground hover:text-primary transition"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
-          <div className="flex items-center gap-3 flex-wrap">
-            {org.vault && (
-              <>
-                <button onClick={() => copy(org.vault!.address)} className="text-xs text-primary hover:underline flex items-center gap-1">
-                  <Copy className="h-3.5 w-3.5" /> Copy address
-                </button>
-                <button onClick={() => window.open(explorerUiBase() + "/address/" + org.vault!.address, "_blank")} className="text-xs text-muted-foreground hover:text-primary transition flex items-center gap-1">
-                  <ExternalLink className="h-3.5 w-3.5" /> Explorer
-                </button>
-              </>
-            )}
-            <Link
-              to="/app/proposals"
-              title="Vault withdrawals start as an on-chain payment proposal; admins co-sign the PSBT"
-              className="text-xs text-primary hover:underline flex items-center gap-1"
-            >
-              <Send className="h-3.5 w-3.5" /> Withdraw via proposal
-            </Link>
-          </div>
+          <Link
+            to="/app/proposals"
+            title="Vault withdrawals start as an on-chain payment proposal; admins co-sign the PSBT"
+            className="text-xs text-primary hover:underline flex items-center gap-1.5"
+          >
+            <Send className="h-3.5 w-3.5" /> Withdraw via proposal
+          </Link>
+          {canManage && org.vaultComplete && (
+            <div className="flex items-center gap-2 border-t border-border pt-3">
+              <input
+                value={thresholdInput}
+                onChange={(e) => setThresholdInput(e.target.value)}
+                inputMode="numeric"
+                title="New threshold"
+                className="h-7 w-16 rounded border border-border bg-background px-2 font-mono text-[11px] focus:outline-none focus:border-primary/60"
+              />
+              <button
+                onClick={proposeThreshold}
+                disabled={busy === "threshold"}
+                className="text-[11px] text-primary hover:underline disabled:opacity-50"
+              >
+                {busy === "threshold" ? "Proposing…" : "Change threshold"}
+              </button>
+            </div>
+          )}
           {!org.vaultComplete && (
             <div className="text-[11px] text-[var(--yellow)] font-mono flex items-start gap-2">
               <Flame className="h-3.5 w-3.5 shrink-0 mt-px" />
               <span>
-                VAULT INCOMPLETE — {(org.config?.vaultSigners?.length ?? 0)} of {org.config?.threshold ?? "—"} signer
-                keys in the vault config; deposits to this address are not withdrawable until the threshold is met.
-                Members publish their keys, then a council member syncs the vault (members page).
+                Vault incomplete — {(org.config?.vaultSigners?.length ?? 0)} of {org.config?.threshold ?? "—"} signer
+                keys published; deposits are not withdrawable until the threshold is met.
               </span>
             </div>
           )}
@@ -762,74 +775,51 @@ export function TreasuryPage() {
         </div>
       )}
 
-      {usdbMovements.length > 0 && (
-        <div className="rounded-lg border border-border bg-bg-elev-1/50">
-          <div className="px-5 py-4 border-b border-border flex items-center justify-between">
-            <div className="font-medium">USDB movements</div>
-            <div className="text-[11px] font-mono text-muted-foreground">
-              balance {balances ? `${formatUsdb(balances.usdb)} USDB` : "—"}
-            </div>
-          </div>
-          <div className="divide-y divide-border">
-            {usdbMovements.map((t) => {
-              const isOut = t.direction === "OUTGOING";
-              return (
-                <div key={t.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-bg-elev-2/40 transition">
-                  <div className={"h-8 w-8 rounded-full flex items-center justify-center " + (isOut ? "bg-primary/15 text-primary" : "bg-[var(--green)]/15 text-[var(--green)]")}>
-                    {isOut ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium">{isOut ? "USDB paid" : "USDB received"}</div>
-                    <div className="text-[11px] text-muted-foreground font-mono">
-                      {t.status} · {t.createdAt ? new Date(t.createdAt * 1000).toLocaleString() : ""}
-                    </div>
-                  </div>
-                  <div className="text-right text-sm font-mono font-medium">
-                    {isOut ? "−" : "+"}{t.usdbAmount} USDB
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
+      {/* ----------------------------------------------------------------
+          Transactions — one unified list (Spark · Lightning · USDB).
+      ---------------------------------------------------------------- */}
       <div className="rounded-lg border border-border bg-bg-elev-1/50">
         <div className="px-5 py-4 border-b border-border flex items-center justify-between">
-          <div className="font-medium">Operational wallet activity</div>
-          <div className="text-[11px] font-mono text-muted-foreground">Spark · Lightning · USDB</div>
+          <div className="font-medium">Transactions</div>
+          <div className="text-[11px] font-mono text-muted-foreground">Last 30 days</div>
         </div>
         <div className="divide-y divide-border">
-          {transfers.length === 0 && (
+          {recentTransfers.length === 0 && (
             <div className="px-5 py-6 text-sm text-muted-foreground">
               {!canManage
                 ? "Transfers are visible to administrators."
                 : org.walletReady
-                  ? "No transfers yet."
-                  : "Unlock the treasury to see transfers."}
+                  ? "No transactions in the last 30 days."
+                  : "Unlock the treasury to see transactions."}
             </div>
           )}
-          {transfers.slice(0, 15).map((t) => {
+          {recentTransfers.map((t) => {
             const isOut = t.direction === "OUTGOING";
+            const isUsdb = t.token === "USDB";
             return (
               <div key={t.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-bg-elev-2/40 transition">
-                <div className={"h-8 w-8 rounded-full flex items-center justify-center " + (isOut ? "bg-primary/15 text-primary" : "bg-[var(--green)]/15 text-[var(--green)]")}>
+                <div className={"h-9 w-9 rounded-full flex items-center justify-center " + (isOut ? "bg-primary/15 text-primary" : "bg-[var(--green)]/15 text-[var(--green)]")}>
                   {isOut ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium truncate">{t.type}</div>
-                  <div className="text-[11px] text-muted-foreground font-mono">
-                    {t.status} · {t.createdAt ? new Date(t.createdAt * 1000).toLocaleString() : ""}
+                  <div className="text-sm font-medium truncate">
+                    {isUsdb ? (isOut ? "USDB paid" : "USDB received") : t.type}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground font-mono truncate">
+                    {t.id.slice(0, 8)} · {timeAgo(t.createdAt)} · {t.status}
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-sm font-mono font-medium">
-                    {t.token === "USDB"
-                      ? `${t.usdbAmount ?? "0"} USDB`
+                  <div className={"text-sm font-mono font-medium " + (isOut ? "text-foreground" : "text-[var(--green)]")}>
+                    {isUsdb
+                      ? `${isOut ? "−" : "+"}${t.usdbAmount ?? "0"} USDB`
                       : t.amount > 0n
-                        ? `${fmtSats(t.amount)} sats`
+                        ? `${isOut ? "−" : "+"}${(Number(t.amount) / 1e8).toFixed(4)} BTC`
                         : "—"}
                   </div>
+                  {!isUsdb && t.amount > 0n && usd(t.amount) && (
+                    <div className="text-[10px] text-muted-foreground font-mono">{usd(t.amount)}</div>
+                  )}
                 </div>
               </div>
             );
