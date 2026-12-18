@@ -26,7 +26,6 @@ import { setSettings, useSettings } from "../../lib/settings";
 import { explorerUiBase } from "../../lib/vault";
 import { CopyButton } from "../../components/ui";
 import { NostrContent } from "../../components/NostrContent";
-import { OrgWalletNote } from "../../components/OrgWalletNote";
 import { captureEvent } from "../../lib/analytics";
 
 const statusStyle: Record<string, string> = {
@@ -1344,10 +1343,7 @@ export function ProposalsPage() {
             <Plus className="h-4 w-4" /> New proposal
           </button>
         )}
-      </div>
-
-      <OrgWalletNote org={org} compact />
-      {!canPropose && !org.loading && (
+      </div>      {!canPropose && !org.loading && (
         <div className="rounded-md border border-border bg-bg-elev-1/50 px-4 py-3 text-sm text-muted-foreground">
           Read-only view. Join the organization to submit proposals or vote.
         </div>

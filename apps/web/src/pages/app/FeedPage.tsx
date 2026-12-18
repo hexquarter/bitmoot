@@ -53,7 +53,6 @@ import { profileLabel, profileSubtitle, useProfiles, type NostrProfile } from ".
 import { query } from "../../lib/nostr";
 import { Avatar, Button } from "../../components/ui";
 import { NostrContent } from "../../components/NostrContent";
-import { OrgWalletNote } from "../../components/OrgWalletNote";
 import { captureEvent } from "../../lib/analytics";
 
 type ProfilesByPubkey = Record<string, NostrProfile | undefined>;
@@ -901,9 +900,6 @@ export function FeedPage() {
           {org.loading ? "SYNCING…" : "LIVE"} · {relayCount} SERVERS
         </div>
       </div>
-
-      <OrgWalletNote org={org} compact />
-
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
           {/* Pending post proposals shortcut */}

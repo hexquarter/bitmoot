@@ -7,7 +7,6 @@ import {
 import { useAuth } from "../../lib/auth";
 import { profileLabel, profileSubtitle, useProfiles } from "../../lib/profile";
 import { Avatar } from "../../components/ui";
-import { OrgWalletNote } from "../../components/OrgWalletNote";
 
 function shortXOnly(x: string): string {
   return `${x.slice(0, 8)}…${x.slice(-6)}`;
@@ -118,10 +117,7 @@ export function MembersPage() {
             Read only
           </span>
         )}
-      </div>
-
-      <OrgWalletNote org={org} compact />
-      {!canManage && (
+      </div>      {!canManage && (
         <div className="rounded-md border border-border bg-bg-elev-1/50 px-4 py-3 text-sm text-muted-foreground">
           Members can see who belongs to the org and which keys sign its shared vault. Only administrators approve
           join requests or change signer keys.

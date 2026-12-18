@@ -9,7 +9,6 @@ import { switchOrg, useMyOrgs } from "../../lib/orgs";
 import { profileLabel, profileSubtitle, useProfile, useProfiles } from "../../lib/profile";
 import { useSettings } from "../../lib/settings";
 import { Badge, Button, Card, Field, Input, PageHeader } from "../../components/ui";
-import { OrgWalletNote } from "../../components/OrgWalletNote";
 import { DkgCeremonyPanel, DkgCheckingCard, DkgRepairPanel } from "../../components/DkgCeremonyPanel";
 import { captureEvent } from "../../lib/analytics";
 
@@ -555,9 +554,6 @@ export function AppIndexPage() {
       />
 
       <HomeActions org={org} myPubkey={signer?.pubkey} />
-
-      <OrgWalletNote org={org} compact />
-
       {dkgChecking ? (
         <DkgCheckingCard />
       ) : dkgPending ? (
