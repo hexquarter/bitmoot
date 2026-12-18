@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import {
   ArrowUpRight, ArrowDownRight, Copy, ExternalLink, Shield, Zap, Lock, Unlock, RefreshCw, Vault, Flame, Send,
 } from "lucide-react";
-import { useOrg, unlockTreasury, sweepExcessToVault, updateTreasuryPolicy, advanceVaultMigration, proposeConfigChange, rotateWalletSeed } from "../../lib/org";
+import { useOrg, unlockTreasury, sweepExcessToVault, updateTreasuryPolicy, advanceVaultMigration, proposeConfigChange } from "../../lib/org";
 import { connectActiveOrgWallet, isCouncilWalletOrg } from "../../lib/council/session";
 import type { CouncilState } from "../../lib/council/committee";
 import {
@@ -14,7 +14,7 @@ import {
 } from "../../lib/spark";
 import { onOrgPayment } from "../../lib/wallet-events";
 import { fetchAddressBalance, fetchUtxos, explorerUiBase } from "../../lib/vault";
-import { AddressQr } from "../../components/AddressQr";
+import { ReceivePanel } from "../../components/ReceivePanel";
 import { useBtcUsd, satsToUsd } from "../../lib/pricestr";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
 import { DkgCeremonyPanel, DkgCheckingCard, DkgRepairPanel } from "../../components/DkgCeremonyPanel";
@@ -79,7 +79,6 @@ export function TreasuryPage() {
    *  endless spinner. */
   const [walletGate, setWalletGate] = useState<{ firstTime: boolean } | null>(null);
   const [thresholdInput, setThresholdInput] = useState("");
-  const [confirmRotate, setConfirmRotate] = useState(false);
   /** BTC/USD from the signed PriceStr feed — null until a verified event arrives. */
   const btcUsd = useBtcUsd();
   const usd = (sats: bigint) => satsToUsd(sats, btcUsd);
@@ -324,23 +323,6 @@ export function TreasuryPage() {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
-    }
-  };
-
-  const rotate = async () => {
-    if (!canManage) return toast.error("Unlock the treasury first");
-    setBusy("rotate");
-    try {
-      const result = await rotateWalletSeed();
-      toast.success("Wallet key rotated — your org and its history are unchanged");
-      if (result.sweepErrors.length) {
-        toast.error(`Old wallet evacuation incomplete: ${result.sweepErrors.join(" · ")}`);
-      }
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-      setConfirmRotate(false);
     }
   };
 
@@ -613,84 +595,23 @@ export function TreasuryPage() {
             </div>
 
             {showReceive && (
-              <div className="rounded-md border border-border bg-bg-elev-2/50 p-3 space-y-3">
+              <div className="rounded-xl border border-border bg-bg-elev-2/30 p-4 sm:p-5">
                 {org.walletReady ? (
                   <>
-                    <div>
-                      <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
-                        Spark address (Spark transfers &amp; USDB)
-                      </div>
-                      <div className="mt-1 font-mono text-[11px] break-all">{sparkAddress ?? "—"}</div>
-                      {sparkAddress && (
-                        <div className="mt-1 flex items-center gap-3">
-                          <button onClick={() => copy(sparkAddress)} className="text-[11px] text-primary hover:underline flex items-center gap-1">
-                            <Copy className="h-3 w-3" /> Copy
-                          </button>
-                          <AddressQr address={sparkAddress} kind="spark" label="Spark address" />
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
-                        Static deposit (L1 → Spark)
-                      </div>
-                      <div className="mt-1 font-mono text-[11px] break-all">{depositAddress ?? "—"}</div>
-                      {depositAddress && (
-                        <div className="mt-1 flex items-center gap-3">
-                          <button onClick={() => copy(depositAddress)} className="text-[11px] text-primary hover:underline flex items-center gap-1">
-                            <Copy className="h-3 w-3" /> Copy
-                          </button>
-                          <AddressQr address={depositAddress} kind="onchain" label="L1 deposit address" />
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground-2">
-                        Lightning address (works with any Lightning wallet)
-                      </div>
-                      {lightningAddr ? (
-                        <>
-                          <div className="mt-1 font-mono text-[11px] break-all">{lightningAddr.address}</div>
-                          <div className="mt-1 flex items-center gap-3">
-                            <button onClick={() => copy(lightningAddr.address)} className="text-[11px] text-primary hover:underline flex items-center gap-1">
-                              <Copy className="h-3 w-3" /> Copy
-                            </button>
-                            <AddressQr address={lightningAddr.address} kind="lightning" label="Lightning address" />
-                            <button
-                              onClick={removeLnAddress}
-                              disabled={busy === "lnaddr-del"}
-                              className="text-[11px] text-destructive hover:underline flex items-center gap-1 disabled:opacity-50"
-                            >
-                              {busy === "lnaddr-del" ? "Removing…" : "Remove address"}
-                            </button>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="mt-1.5 flex gap-2">
-                          <input
-                            value={lnUsername}
-                            onChange={(e) => setLnUsername(e.target.value)}
-                            placeholder="choose-a-name"
-                            className="h-9 min-w-0 flex-1 rounded-md border border-border bg-background px-3 font-mono text-xs focus:outline-none focus:border-primary/60"
-                          />
-                          <button
-                            onClick={registerLnAddress}
-                            disabled={busy === "lnaddr" || !lnUsername.trim()}
-                            className="h-9 shrink-0 px-3 rounded-md border border-border text-xs text-primary hover:border-border-bright transition disabled:opacity-50"
-                          >
-                            {busy === "lnaddr" ? "Registering…" : "Register"}
-                          </button>
-                        </div>
-                      )}
-                      <p className="mt-1 text-[10px] text-muted-foreground-2">
-                        {lightningAddr
-                          ? "Any Lightning-compatible wallet can pay this address (LUD-16)."
-                          : "name@domain identifier — more interoperable than a raw Spark address."}
-                      </p>
-                    </div>
-                    <p className="text-[10px] text-muted-foreground-2">
-                      Deposits here land in the operational wallet. To fund the reserve vault instead, use its
-                      address in the vault card.
+                    <ReceivePanel
+                      sparkAddress={sparkAddress}
+                      depositAddress={depositAddress}
+                      lightningAddr={lightningAddr}
+                      lnUsername={lnUsername}
+                      busy={busy}
+                      canRegister={canManage}
+                      onRegisterLn={registerLnAddress}
+                      onRemoveLn={removeLnAddress}
+                      onLnUsernameChange={setLnUsername}
+                    />
+                    <p className="mt-4 text-[10px] text-muted-foreground-2">
+                      Deposits land in the operational wallet. To fund the reserve vault instead, use its address
+                      in the vault card.
                     </p>
                   </>
                 ) : (
@@ -838,50 +759,6 @@ export function TreasuryPage() {
               </div>
             );
           })}
-        </div>
-      )}
-
-      {canManage && !org.councilWallet && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/[0.04] p-5 space-y-3">
-          <div className="flex items-center gap-2 font-medium text-sm">
-            <Flame className="h-4 w-4 text-destructive" /> Rotate the wallet seed (legacy wallet)
-          </div>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            If a seed share was leaked or compromised: rotation generates a brand-new Spark wallet seed, re-publishes
-            every admin's encrypted share with it, and evacuates the operational wallet into the new one. The org
-            identity, npub, proposals and feed history are untouched — only the wallet key changes, so old shares
-            stop controlling anything of value. The L1 reserve vault is unaffected either way.
-          </p>
-          {!confirmRotate ? (
-            <button
-              onClick={() => setConfirmRotate(true)}
-              disabled={busy !== null}
-              className="h-10 px-4 rounded-md border border-destructive/40 text-sm font-medium text-destructive flex items-center gap-2 hover:bg-destructive/10 transition disabled:opacity-50"
-            >
-              <Flame className="h-4 w-4" /> Rotate wallet seed…
-            </button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                onClick={rotate}
-                disabled={busy === "rotate"}
-                className="h-10 px-4 rounded-md bg-destructive text-white text-sm font-medium flex items-center gap-2 hover:opacity-90 transition disabled:opacity-50"
-              >
-                <Flame className="h-4 w-4" />
-                {busy === "rotate" ? "Rotating…" : "Confirm — new wallet seed & evacuation"}
-              </button>
-              <button
-                onClick={() => setConfirmRotate(false)}
-                disabled={busy === "rotate"}
-                className="text-xs text-muted-foreground hover:text-foreground"
-              >
-                Cancel
-              </button>
-              <span className="text-[11px] text-[var(--yellow)]">
-                Every admin receives a fresh share; the old wallet is emptied.
-              </span>
-            </div>
-          )}
         </div>
       )}
 

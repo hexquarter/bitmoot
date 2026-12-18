@@ -27,6 +27,13 @@ export function onOrgPayment(handler: (transfer: OrgTransfer) => void): () => vo
   };
 }
 
+/** Make sure the SDK event stream is attached — called by the app shell so
+ *  toasts fire on every page while the org wallet is unlocked, not just on
+ *  treasury/payments. */
+export function ensureOrgPaymentStream(): void {
+  void attach();
+}
+
 async function attach(): Promise<void> {
   const wallet = getOrgWallet();
   if (!wallet || wallet === attachedWallet) return;

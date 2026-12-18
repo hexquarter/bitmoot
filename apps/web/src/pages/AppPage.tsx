@@ -20,6 +20,7 @@ import { Link, Navigate, Outlet, useLocation, useNavigate } from "react-router-d
 import { useAuth } from "../lib/auth";
 import { useAutoSubmitPayments } from "../lib/autoPay";
 import { forgetOrg, lockTreasury, shortNpub, useOrg } from "../lib/org";
+import { ensureOrgPaymentStream } from "../lib/wallet-events";
 import { Trash2, ScrollText } from "lucide-react";
 import { switchOrg, useMyOrgs } from "../lib/orgs";
 import { profileLabel, useProfile } from "../lib/profile";
@@ -64,6 +65,13 @@ export const AppPage = () => {
   const { orgs } = useMyOrgs();
   const orgSwitcherRef = useRef<HTMLDetailsElement>(null);
   useAutoSubmitPayments();
+
+  // Live payment notifications for the whole app: while the org wallet is
+  // unlocked, a settled receive fires a toast on any page — not just on
+  // treasury/payments, which register their own handlers to refresh lists.
+  useEffect(() => {
+    if (org.walletReady) ensureOrgPaymentStream();
+  }, [org.walletReady]);
 
   useEffect(() => {
     const closeOnOutsideClick = (event: MouseEvent | TouchEvent) => {
