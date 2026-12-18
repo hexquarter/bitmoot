@@ -1325,6 +1325,8 @@ export function ProposalsPage() {
     return v?.choice ?? null;
   };
 
+  const profiles = useProfiles(proposals.map((p) => p.author));
+  const memberName = (pubkey: string) => profileLabel(pubkey, profiles[pubkey]);
   return (
     <div className="space-y-6 max-w-7xl">
       <div className="flex items-end justify-between gap-4 flex-wrap">
@@ -1422,7 +1424,7 @@ export function ProposalsPage() {
                   <button onClick={() => setReviewId(p.id)} className="text-left w-full group">
                     <div className="text-sm font-medium truncate group-hover:text-primary">{p.title}</div>
                     <div className="text-[11px] text-muted-foreground mt-0.5">
-                      by {shortNpub(p.author)} · {new Date(p.createdAt * 1000).toLocaleDateString()}
+                      by {memberName(p.author)} · {new Date(p.createdAt * 1000).toLocaleDateString()}
                       {summary && <span className="text-primary"> · {summary}</span>}
                       {changeSummary && <span className="text-primary"> · {changeSummary}</span>}
                     </div>

@@ -2,8 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
-  Zap, Bitcoin, Send, Copy, Lock, Unlock, Coins, ArrowUpRight, ArrowDownRight,
-  Receipt, CheckCircle2, ArrowRight,
+  Zap, Bitcoin, Send, Copy, Lock, Unlock, Coins, Receipt, CheckCircle2, ArrowRight,
 } from "lucide-react";
 import { executeApprovedPayment } from "../../lib/autoPay";
 import { payPlatformFee, platformFeeDisplay, feeCommittedByInvoice, netOfFeeUsdb } from "../../lib/fees";
@@ -18,13 +17,11 @@ import {
   payOrgLightningInvoice, payOrgLightningNet, sendUsdb, withdrawOnchainNet, formatUsdb,
   type OrgBalances, type OrgTransfer,
 } from "../../lib/spark";
+import { useBtcUsd, satsToUsd } from "../../lib/pricestr";
+import { fmtSats, fmtBtc, timeAgo, transferRail } from "../../lib/format";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
 import { onOrgPayment } from "../../lib/wallet-events";
 import { captureEvent } from "../../lib/analytics";
-
-function fmtSats(n: bigint | number): string {
-  return Number(n).toLocaleString("en-US");
-}
 
 const paymentLabels: Record<PaymentMethod, string> = {
   lightning: "Lightning",
@@ -59,7 +56,31 @@ function LockedPayment({ method }: { method: PaymentMethod }) {
   );
 }
 
+function StatusPill({ status }: { status: string }) {
+  const label = status === "completed" ? "SETTLED" : status.toUpperCase();
+  const cls =
+    status === "completed"
+      ? "border-[var(--green)]/40 bg-[var(--green)]/10 text-[var(--green)]"
+      : status === "pending"
+        ? "border-[var(--yellow)]/40 bg-[var(--yellow)]/10 text-[var(--yellow)]"
+        : "border-destructive/40 bg-destructive/10 text-destructive";
+  return (
+    <span className={"rounded border px-2 py-0.5 font-mono text-[10px] tracking-wider " + cls}>
+      {label}
+    </span>
+  );
+}
+
 function TransferHistory({ transfers }: { transfers: OrgTransfer[] }) {
+  const btcUsd = useBtcUsd();
+  const usd = (sats: bigint) => satsToUsd(sats, btcUsd);
+  const railIcon =
+    {
+      onchain: <Bitcoin className="h-4 w-4 text-primary" />,
+      lightning: <Zap className="h-4 w-4 text-[var(--yellow)]" />,
+      token: <Coins className="h-4 w-4 text-primary" />,
+      spark: <Coins className="h-4 w-4 text-primary" />,
+    } as const;
   return (
     <div className="rounded-lg border border-border bg-bg-elev-1/50 overflow-hidden">
       <div className="px-5 py-4 border-b border-border flex items-center justify-between">
@@ -72,20 +93,33 @@ function TransferHistory({ transfers }: { transfers: OrgTransfer[] }) {
         )}
         {transfers.slice(0, 15).map((t) => {
           const isOut = t.direction === "OUTGOING";
+          const rail = transferRail(t.type);
           return (
             <div key={t.id} className="px-5 py-3.5 flex items-center gap-4 hover:bg-bg-elev-2/40 transition">
-              <div className={"h-8 w-8 rounded-full flex items-center justify-center " + (isOut ? "bg-primary/15 text-primary" : "bg-[var(--green)]/15 text-[var(--green)]")}>
-                {isOut ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
+              <div className="h-9 w-9 shrink-0 rounded-full border border-border bg-bg-elev-2/60 flex items-center justify-center">
+                {railIcon[rail]}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="text-sm font-medium truncate">{t.type}</div>
+                <div className="text-sm font-medium truncate">
+                  {t.destination ? shortDestination(t.destination) : isOut ? "Payment sent" : "Payment received"}
+                </div>
                 <div className="text-[11px] text-muted-foreground font-mono truncate">
-                  {t.status} · {t.createdAt ? new Date(t.createdAt * 1000).toLocaleString() : t.id.slice(0, 16)}
+                  {rail === "token" ? "usdb" : rail} · {timeAgo(t.createdAt)} · {t.id.slice(0, 8)}
                 </div>
               </div>
-              <div className="text-right">
-                <div className="text-sm font-mono font-medium">{t.amount > 0n ? `${fmtSats(t.amount)} sats` : "—"}</div>
+              <div className="text-right shrink-0">
+                <div className={"text-sm font-mono font-medium " + (isOut ? "" : "text-[var(--green)]")}>
+                  {t.token === "USDB"
+                    ? `${isOut ? "−" : "+"}${t.usdbAmount ?? "0"} USDB`
+                    : t.amount > 0n
+                      ? `${isOut ? "−" : "+"}${(Number(t.amount) / 1e8).toFixed(4)} BTC`
+                      : "—"}
+                </div>
+                {t.token !== "USDB" && t.amount > 0n && usd(t.amount) && (
+                  <div className="text-[10px] text-muted-foreground font-mono">{usd(t.amount)}</div>
+                )}
               </div>
+              <StatusPill status={t.status} />
             </div>
           );
         })}
@@ -94,7 +128,34 @@ function TransferHistory({ transfers }: { transfers: OrgTransfer[] }) {
   );
 }
 
+function shortDestination(destination: string): string {
+  const cleaned = destination.split("?")[0];
+  return cleaned.length > 24 ? `${cleaned.slice(0, 14)}…${cleaned.slice(-6)}` : cleaned;
+}
+
 type Mode = "lightning" | "usdb" | "onchain";
+
+function RailStat({
+  label,
+  icon,
+  headline,
+  sub,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  headline: string;
+  sub: string;
+}) {
+  return (
+    <div className="rounded-lg border border-border bg-bg-elev-1/50 p-4 space-y-2">
+      <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+        {icon} {label}
+      </div>
+      <div className="text-2xl font-mono font-semibold tracking-tight">{headline}</div>
+      <div className="text-[11px] font-mono text-muted-foreground">{sub}</div>
+    </div>
+  );
+}
 
 export function PaymentsPage() {
   const org = useOrg();
@@ -123,6 +184,28 @@ export function PaymentsPage() {
   const [btcAddress, setBtcAddress] = useState("");
   const [btcAmount, setBtcAmount] = useState("");
   const [selectedProposalId, setSelectedProposalId] = useState("");
+
+  // Rail activity over the last 30 days, for the stat cards. `nowSec`
+  // resolves after mount; until then nothing is filtered.
+  const [nowSec, setNowSec] = useState<number | null>(null);
+  useEffect(() => {
+    void Promise.resolve().then(() => setNowSec(Math.floor(Date.now() / 1000)));
+  }, []);
+  const btcUsd = useBtcUsd();
+  const usd = (sats: bigint) => satsToUsd(sats, btcUsd);
+  const cutoff = nowSec != null ? nowSec - 30 * 24 * 60 * 60 : Number.POSITIVE_INFINITY;
+  const recent = transfers.filter((t) => !t.createdAt || t.createdAt >= cutoff);
+  const outOn = (rail: string) =>
+    recent.filter((t) => t.direction === "OUTGOING" && transferRail(t.type) === rail);
+  const sumSats = (list: OrgTransfer[]) =>
+    list.reduce((acc, t) => (t.token === "USDB" ? acc : acc + t.amount), 0n);
+  const sumOut = { sats: sumSats(outOn("onchain")), count: outOn("onchain").length };
+  const sumIn = { sats: sumSats(recent.filter((t) => t.direction === "INCOMING" && transferRail(t.type) === "lightning")), count: recent.filter((t) => t.direction === "INCOMING" && transferRail(t.type) === "lightning").length };
+  const lightningOut = outOn("lightning");
+  const sumOutLightning = { sats: sumSats(lightningOut), count: lightningOut.length };
+  const usdbOutList = recent.filter((t) => t.direction === "OUTGOING" && t.token === "USDB");
+  const usdbOut = usdbOutList.reduce((acc, t) => acc + t.amount, 0n);
+  const usdbCount = usdbOutList.length;
 
   // All outbound payments are authorized by a passed Nostr proposal.
   const approvedProposals = approvedPaymentProposals();
@@ -376,16 +459,17 @@ export function PaymentsPage() {
       <div className="flex items-end justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl md:text-3xl font-serif italic">Payments</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Pay contributors instantly with Lightning, send USDB for price stability, or settle large amounts on-chain.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Pay contributors instantly with Lightning, large amounts on-chain.</p>
         </div>
-        {org.dissolved && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/[0.06] p-5 text-sm text-muted-foreground">
-          <span className="text-destructive font-medium">This organization is dissolved.</span> No payments can be
-          proposed, approved or executed. The record remains on the relays.
-        </div>
-      )}
-
-      {canManage && !org.walletReady && (
+        {canManage && org.walletReady && (
+          <button
+            onClick={() => document.getElementById("new-payment")?.scrollIntoView({ behavior: "smooth", block: "center" })}
+            className="h-10 px-4 rounded-md bg-primary text-primary-foreground font-medium text-sm flex items-center gap-2 hover:opacity-90 transition"
+          >
+            <Send className="h-4 w-4" /> New payment
+          </button>
+        )}
+        {canManage && !org.walletReady && (
           <button
             onClick={unlock}
             disabled={busy === "unlock"}
@@ -491,24 +575,31 @@ export function PaymentsPage() {
 
       {canManage && org.walletReady && (
         <>
-          <div className="grid md:grid-cols-2 gap-4">
-            <div className="rounded-lg border border-border bg-bg-elev-1/50 p-5">
-              <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-                <Bitcoin className="h-3.5 w-3.5 text-primary" /> Instant wallet
-              </div>
-              <div className="text-2xl font-mono font-semibold mt-3">{fmtSats(balances?.sats ?? 0n)}</div>
-              <div className="text-xs text-muted-foreground mt-1">instant transfers + lightning</div>
-            </div>
-            <div className="rounded-lg border border-border bg-bg-elev-1/50 p-5">
-              <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-muted-foreground">
-                <Coins className="h-3.5 w-3.5 text-primary" /> USDB
-              </div>
-              <div className="text-2xl font-mono font-semibold mt-3">{balances ? formatUsdb(balances.usdb) : "—"}</div>
-              <div className="text-xs text-muted-foreground mt-1">dollar-stable balance</div>
-            </div>
+          {/* Rail activity, last 30 days — the mock's stat cards. */}
+          <div className="grid md:grid-cols-3 gap-4">
+            <RailStat
+              label="On-chain (30d)"
+              icon={<Bitcoin className="h-3.5 w-3.5 text-primary" />}
+              headline={usd(sumOut.sats) ?? `${fmtSats(sumOut.sats)} sats`}
+              sub={`${sumOut.count} transaction${sumOut.count === 1 ? "" : "s"}${sumOut.sats > 0n ? ` · ₿ ${fmtBtc(sumOut.sats)}` : ""}`}
+            />
+            <RailStat
+              label="Lightning (30d)"
+              icon={<Zap className="h-3.5 w-3.5 text-[var(--yellow)]" />}
+              headline={usd(sumIn.sats + sumOutLightning.sats) ?? `${fmtSats(sumIn.sats + sumOutLightning.sats)} sats`}
+              sub={`${sumIn.count + sumOutLightning.count} zap${sumIn.count + sumOutLightning.count === 1 ? "" : "s"} · ₿ ${fmtBtc(sumIn.sats + sumOutLightning.sats)}`}
+            />
+            <RailStat
+              label="USDB (30d)"
+              icon={<Coins className="h-3.5 w-3.5 text-primary" />}
+              headline={`$${formatUsdb(usdbOut)}`}
+              sub={`${usdbCount} payment${usdbCount === 1 ? "" : "s"}${balances ? ` · balance ${formatUsdb(balances.usdb)} USDB` : ""}`}
+            />
           </div>
 
-          <div className="rounded-lg border border-border bg-bg-elev-1/50 overflow-hidden">
+          <TransferHistory transfers={transfers} />
+
+          <div id="new-payment" className="rounded-lg border border-border bg-bg-elev-1/50 overflow-hidden scroll-mt-24">
             <div className="flex items-center gap-1 px-2 pt-2 border-b border-border flex-wrap">
               {(
                 [
@@ -646,8 +737,6 @@ export function PaymentsPage() {
               )}
             </div>
           </div>
-
-          <TransferHistory transfers={transfers} />
         </>
       )}
     </div>
