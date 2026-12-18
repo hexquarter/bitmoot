@@ -483,7 +483,9 @@ export function TreasuryPage() {
         </div>
       )}
 
-      {!dkgPending && <OrgWalletNote org={org} />}
+      {/* The shared-wallet note matters before the wallet is synced — once
+          the wallet is ready the hero card shows everything it repeated. */}
+      {!dkgPending && !org.walletReady && <OrgWalletNote org={org} />}
 
       {!canManage && (
         <div className="rounded-lg border border-border bg-bg-elev-1/50 p-5 text-sm text-muted-foreground flex items-start gap-3">

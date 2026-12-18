@@ -396,7 +396,8 @@ export function PaymentsPage() {
         )}
       </div>
 
-      <OrgWalletNote org={org} />
+      {/* Redundant once the wallet is synced — balances and addresses are live on the page. */}
+      {!org.walletReady && <OrgWalletNote org={org} />}
 
       {canManage && (
         <div
