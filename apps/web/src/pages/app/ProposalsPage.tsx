@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../lib/auth";
 import { canPayDirectly, executeApprovedPayment } from "../../lib/autoPay";
-import { platformFeeDisplay } from "../../lib/fees";
+import { platformFeeDisplay, platformFeeSats, platformFeeUsdb, netOfFeeSats, netOfFeeUsdb } from "../../lib/fees";
 import { connectActiveOrgWallet } from "../../lib/council/session";
 import {
   verifyPaymentExecution,
@@ -99,6 +99,8 @@ function executionCheckFor(
       payee: proposal.payee ?? proposal.onchainAddress,
       amountSats: proposal.amountSats,
       amountUsd: proposal.amountUsd,
+      sentSats: proposal.execution?.sentSats,
+      sentUsdb: proposal.execution?.sentUsdb,
       executionReference: proposal.execution?.reference ?? proposal.execution?.txid,
     });
     checkCache.set(proposal.id, cached);
@@ -984,6 +986,14 @@ function ProposalReviewDialog({ proposal, onClose }: { proposal: ProposalView; o
   const isOnchainVault = method === "onchain" && Boolean(proposal.onchainAddress && proposal.amountSats);
   const summary = paymentSummary(proposal);
   const feeLabel = platformFeeDisplay(method, proposal.amountSats, proposal.amountUsd);
+  /** The fee breakdown for the details view: fee shown, and what the
+   *  recipient actually receives after the deduction. */
+  const feeBreakdown =
+    feeLabel && method === "usdb" && proposal.amountUsd != null
+      ? `Fee ${platformFeeUsdb(proposal.amountUsd).toFixed(2)} USDB, deducted from the approved amount — the recipient receives ${netOfFeeUsdb(proposal.amountUsd).toLocaleString("en-US")} USDB`
+      : feeLabel && proposal.amountSats != null
+        ? `Fee ${platformFeeSats(proposal.amountSats).toLocaleString("en-US")} sats, deducted from the approved amount — the recipient receives ${netOfFeeSats(proposal.amountSats).toLocaleString("en-US")} sats (network fees come out of the deduction too)`
+        : null;
   const myVote = auth ? proposal.votes.find((v) => v.author === auth.pubkey)?.choice ?? null : null;
   const yesPct = Math.min(100, (proposal.yesCount / Math.max(1, org.config?.threshold ?? 1)) * 100);
 
@@ -1048,6 +1058,11 @@ function ProposalReviewDialog({ proposal, onClose }: { proposal: ProposalView; o
               <ReviewStat label="Recipient" value={proposal.payee ?? proposal.onchainAddress ?? "—"} mono />
             </div>
           )}
+          {proposal.type === "payment" && feeBreakdown && (
+            <div className="rounded-md border border-border bg-bg-elev-2/50 px-4 py-3 text-[11px] font-mono text-muted-foreground-2">
+              {feeBreakdown}
+            </div>
+          )}
 
           {proposal.type === "config" && proposal.configChange && (
             <div className="rounded-md border border-primary/30 bg-primary-dim px-4 py-3">
@@ -1109,7 +1124,7 @@ function ProposalReviewDialog({ proposal, onClose }: { proposal: ProposalView; o
               <div className="flex items-center gap-2 text-sm">
                 <CheckCircle2 className="h-4 w-4 text-[var(--green)]" /> Approved — the payment is submitted automatically.
                 {feeLabel && (
-                  <span className="text-xs text-muted-foreground">{feeLabel} charged automatically.</span>
+                  <span className="text-xs text-muted-foreground">{feeLabel} — deducted from the approved amount.</span>
                 )}
                 {org.myRole === "admin" && (
                   <span className="text-xs text-muted-foreground">Use the button if it did not go through.</span>

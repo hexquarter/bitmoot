@@ -6,7 +6,7 @@ import {
   Receipt, CheckCircle2, ArrowRight,
 } from "lucide-react";
 import { executeApprovedPayment } from "../../lib/autoPay";
-import { payPlatformFee, platformFeeDisplay, feeCommittedByInvoice, netOfFeeSats, netOfFeeUsdb } from "../../lib/fees";
+import { payPlatformFee, platformFeeDisplay, feeCommittedByInvoice, netOfFeeUsdb } from "../../lib/fees";
 import {
   approvedPaymentProposals, exceedsOperationalCap, orgWalletSeed, paymentMatchesProposal, proposalPaymentMethod,
   recordPaymentExecution, requireApprovedPayment, unlockTreasury, useOrg,
@@ -15,7 +15,7 @@ import {
 import { connectActiveOrgWallet, isCouncilOrg, isCouncilWalletOrg } from "../../lib/council/session";
 import {
   createOrgLightningInvoice, getOrgBalances, getOrgTransfers,
-  payOrgLightningInvoice, sendUsdb, withdrawOnchain, formatUsdb,
+  payOrgLightningInvoice, payOrgLightningNet, sendUsdb, withdrawOnchainNet, formatUsdb,
   type OrgBalances, type OrgTransfer,
 } from "../../lib/spark";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
@@ -232,13 +232,16 @@ export function PaymentsPage() {
     }
   };
 
-  /** Outbound money movement requires a passed proposal and records the payment on Nostr. */
+  /** Outbound money movement requires a passed proposal and records the payment on Nostr.
+   *  The pay() callback returns the payment reference plus what was actually
+   *  sent to the recipient, recorded in the execution event so every member
+   *  can verify the real transfer. */
   const runApprovedPayment = async (
     key: string,
     label: string,
     recipient: string,
     amount: number | undefined,
-    pay: () => Promise<string>,
+    pay: () => Promise<{ reference: string; sentSats?: number; sentUsdb?: number }>,
   ) => {
     if (!canManage) return;
     if (!selectedApproved) return toast.error("A passed payment proposal is required");
@@ -259,7 +262,7 @@ export function PaymentsPage() {
       if (authorized.id !== selectedApproved.id) {
         throw new Error("This payment is covered by a different approved proposal");
       }
-      const reference = await pay();
+      const { reference, sentSats, sentUsdb } = await pay();
       try {
         const wallet = await connectActiveOrgWallet();
         await payPlatformFee(
@@ -273,7 +276,7 @@ export function PaymentsPage() {
           `Payment sent, but the platform fee failed: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-      await recordPaymentExecution(authorized, reference);
+      await recordPaymentExecution(authorized, reference, { sats: sentSats, usdb: sentUsdb });
       captureEvent("payment_executed", { payment_method: mode });
       toast.success(label);
       if (mode === "lightning") setInvoice("");
@@ -314,21 +317,22 @@ export function PaymentsPage() {
     selectedApproved &&
     runApprovedPayment("pay", "Invoice paid", invoice.trim(), undefined, async () => {
       const wallet = await connectActiveOrgWallet();
-      // A fixed BOLT-11 invoice commits its own amount; a Lightning address
-      // lets us set it — pay net of the fee, which is deducted from the
-      // approved amount.
-      const net = feeCommittedByInvoice(invoice.trim())
-        ? undefined
-        : selectedApproved?.amountSats != null
-          ? netOfFeeSats(selectedApproved.amountSats)
-          : undefined;
-      const paid = await payOrgLightningInvoice(
-        wallet,
-        invoice.trim(),
-        maxFee ? Number(maxFee) : undefined,
-        net ?? selectedApproved?.amountSats ?? undefined,
-      );
-      return paid.id;
+      if (feeCommittedByInvoice(invoice.trim())) {
+        // A fixed BOLT-11 invoice commits its own amount — paid as invoiced;
+        // the fee is charged on top.
+        const paid = await payOrgLightningInvoice(
+          wallet,
+          invoice.trim(),
+          maxFee ? Number(maxFee) : undefined,
+          selectedApproved?.amountSats ?? undefined,
+        );
+        return { reference: paid.id, sentSats: paid.amountSats ?? selectedApproved?.amountSats ?? undefined };
+      }
+      // A Lightning address lets us set the amount — the recipient gets the
+      // approved amount net of the platform fee and the rail's own fee.
+      if (selectedApproved?.amountSats == null) throw new Error("The approved proposal has no amount");
+      const paid = await payOrgLightningNet(wallet, invoice.trim(), selectedApproved.amountSats);
+      return { reference: paid.id, sentSats: paid.sentSats };
     });
 
   const createInvoice = () =>
@@ -346,18 +350,22 @@ export function PaymentsPage() {
     selectedApproved &&
     runApprovedPayment("usdb", "USDB sent", usdbAddress.trim(), Number(usdbAmount), async () => {
       const wallet = await connectActiveOrgWallet();
+      if (selectedApproved?.amountUsd == null) throw new Error("The approved proposal has no USDB amount");
       // Fee deducted from the approved amount — recipient gets the net.
-      const net = selectedApproved?.amountUsd != null ? netOfFeeUsdb(selectedApproved.amountUsd) : Number(usdbAmount);
-      return sendUsdb(wallet, usdbAddress.trim(), net);
+      const net = netOfFeeUsdb(selectedApproved.amountUsd);
+      const reference = await sendUsdb(wallet, usdbAddress.trim(), net);
+      return { reference, sentUsdb: net };
     });
 
   const withdraw = () =>
     selectedApproved &&
     runApprovedPayment("onchain", "Withdrawal requested", btcAddress.trim(), Number(btcAmount), async () => {
       const wallet = await connectActiveOrgWallet();
-      // Fee deducted from the approved amount — recipient gets the net.
-      const net = selectedApproved?.amountSats != null ? netOfFeeSats(selectedApproved.amountSats) : Number(btcAmount);
-      return withdrawOnchain(wallet, btcAddress.trim(), net);
+      if (selectedApproved?.amountSats == null) throw new Error("The approved proposal has no amount");
+      // Fee and miner fee deducted from the approved amount — recipient gets
+      // the net.
+      const result = await withdrawOnchainNet(wallet, btcAddress.trim(), selectedApproved.amountSats);
+      return { reference: result.id, sentSats: result.sentSats };
     });
 
   const inputCls =

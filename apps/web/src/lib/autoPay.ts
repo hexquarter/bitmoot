@@ -23,7 +23,6 @@ import {
 } from "./org";
 import {
   feeCommittedByInvoice,
-  netOfFeeSats,
   netOfFeeUsdb,
   payPlatformFee,
   platformFeeSats,
@@ -40,8 +39,10 @@ import { Kind, query } from "./nostr.ts";
 import {
   connectOrgWallet,
   payOrgLightningInvoice,
+  payOrgLightningNet,
+  lightningRailFeeSats,
   sendUsdb,
-  withdrawOnchain,
+  withdrawOnchainNet,
   getOrgBalances,
 } from "./spark";
 
@@ -163,45 +164,53 @@ export async function executeApprovedPayment(
 
   let reference: string;
   let feeAmountSats = proposal.amountSats ?? null;
-  // The fee is deducted from the approved amount, never charged on top:
-  // the recipient receives the payment net of the fee and the org wallet
+  let sent: { sats?: number; usdb?: number } | undefined;
+  // The fee is deducted from the approved amount, never charged on top: the
+  // recipient receives the payment net of BOTH the platform fee and the
+  // rail's own fee (routing / spark transfer / miner), so the org wallet
   // never debits more than the council approved. A fixed BOLT-11 invoice
   // commits its own amount and cannot be short-paid — there the payment
   // goes out as invoiced and the fee needs funds on top of it, which is
   // checked BEFORE the payment leaves, not after.
   if (method === "lightning") {
     if (feeCommittedByInvoice(recipient)) {
-      const [b, fee] = await Promise.all([
+      if (proposal.amountSats == null) throw new Error("The approved proposal has no amount");
+      const [b, railFee] = await Promise.all([
         getOrgBalances(wallet).catch(() => null),
-        feeAmountSats != null ? Promise.resolve(platformFeeSats(feeAmountSats)) : Promise.resolve(null),
+        lightningRailFeeSats(wallet, recipient, proposal.amountSats).catch(() => null),
       ]);
-      if (b && fee != null && b.sats < BigInt(proposal.amountSats ?? 0) + BigInt(fee)) {
+      const platformFee = platformFeeSats(proposal.amountSats);
+      const onTop = platformFee + (railFee ?? 0);
+      if (b && b.sats < BigInt(proposal.amountSats) + BigInt(onTop)) {
         throw new Error(
-          `A fixed invoice cannot be short-paid: the wallet needs the invoiced amount plus the ${fee.toLocaleString("en-US")} sats fee — fund the treasury a little more first`,
+          `A fixed invoice cannot be short-paid: the wallet needs the invoiced amount plus ` +
+            `${onTop.toLocaleString("en-US")} sats (fee + network) — fund the treasury a little more first`,
         );
       }
-      const paid = await payOrgLightningInvoice(
-        wallet,
-        recipient,
-        undefined,
-        proposal.amountSats ?? undefined,
-      );
+      const paid = await payOrgLightningInvoice(wallet, recipient, undefined, proposal.amountSats);
       reference = paid.id;
       feeAmountSats = paid.amountSats ?? feeAmountSats;
+      sent = { sats: paid.amountSats ?? proposal.amountSats };
     } else {
-      // Lightning address: the amount is ours to set — pay net of fee.
-      // The fee basis stays the approved amount, not the net.
-      const net = proposal.amountSats != null ? netOfFeeSats(proposal.amountSats) : null;
-      const paid = await payOrgLightningInvoice(wallet, recipient, undefined, net ?? undefined);
+      if (proposal.amountSats == null) throw new Error("The approved proposal has no amount");
+      // Lightning address: the amount is ours to set — pay net of the
+      // platform fee AND the rail's own fee. The platform-fee basis stays
+      // the approved amount.
+      const paid = await payOrgLightningNet(wallet, recipient, proposal.amountSats);
       reference = paid.id;
       feeAmountSats = proposal.amountSats;
+      sent = { sats: paid.sentSats };
     }
   } else if (method === "usdb") {
     if (proposal.amountUsd == null) throw new Error("The approved proposal has no USDB amount");
-    reference = await sendUsdb(wallet, recipient, netOfFeeUsdb(proposal.amountUsd));
+    const net = netOfFeeUsdb(proposal.amountUsd);
+    reference = await sendUsdb(wallet, recipient, net);
+    sent = { usdb: net };
   } else {
     if (proposal.amountSats == null) throw new Error("The approved proposal has no amount");
-    reference = await withdrawOnchain(wallet, recipient, netOfFeeSats(proposal.amountSats));
+    const result = await withdrawOnchainNet(wallet, recipient, proposal.amountSats);
+    reference = result.id;
+    sent = { sats: result.sentSats };
   }
 
   clearCouncilPaymentContext();
@@ -212,7 +221,7 @@ export async function executeApprovedPayment(
   } catch (error) {
     feeError = error;
   }
-  await recordPaymentExecution(proposal, reference);
+  await recordPaymentExecution(proposal, reference, sent);
   if (feeError) {
     toast.error(
       `Payment sent, but the platform fee failed: ${feeError instanceof Error ? feeError.message : String(feeError)}`,

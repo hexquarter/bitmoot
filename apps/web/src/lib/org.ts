@@ -241,6 +241,10 @@ export interface ProposalView {
     createdAt: number;
     reference?: string;
     method?: PaymentMethod | "vault" | "config" | "feed";
+    /** What the recipient received — net of the deducted platform fee
+     *  (absent on executions recorded before the deduction existed). */
+    sentSats?: number;
+    sentUsdb?: number;
   };
   psbtSigs: number;
 }
@@ -551,6 +555,8 @@ function rebuild() {
       txid: string;
       paymentId?: string;
       method?: PaymentMethod | "vault";
+      sentSats?: number;
+      sentUsdb?: number;
     }>(ev);
     if (!proposalId || !content?.txid) continue;
     const reference = content.paymentId ?? content.txid;
@@ -559,6 +565,8 @@ function rebuild() {
       createdAt: ev.created_at,
       reference,
       method: content.method,
+      sentSats: content.sentSats,
+      sentUsdb: content.sentUsdb,
     });
     executionEvents.push({ author: ev.pubkey, createdAt: ev.created_at, proposalId, method: content.method, reference });
   }
@@ -2382,6 +2390,10 @@ export async function castVote(proposalId: string, choice: VoteChoice): Promise<
 export async function recordPaymentExecution(
   proposal: ProposalView,
   paymentReference: string,
+  /** What the recipient actually received (net of the deducted fee).
+   *  Recorded so every member's verification checks the real transfer
+   *  amount, not just the proposal arithmetic. */
+  sent: { sats?: number; usdb?: number } = {},
 ): Promise<void> {
   const orgPubkey = state.orgPubkey;
   if (!orgPubkey) throw new Error("No active org");
@@ -2403,6 +2415,8 @@ export async function recordPaymentExecution(
       paymentId: paymentReference,
       proposalId: proposal.id,
       method: proposalPaymentMethod(proposal),
+      ...(sent.sats != null ? { sentSats: sent.sats } : {}),
+      ...(sent.usdb != null ? { sentUsdb: sent.usdb } : {}),
     }),
   });
   await publish(ev);
