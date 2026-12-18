@@ -19,6 +19,7 @@ import {
   type OrgBalances, type OrgTransfer,
 } from "../../lib/spark";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
+import { onOrgPayment } from "../../lib/wallet-events";
 import { captureEvent } from "../../lib/analytics";
 
 function fmtSats(n: bigint | number): string {
@@ -177,6 +178,13 @@ export function PaymentsPage() {
     // Deferred to a microtask: state updates land outside the effect commit.
     if (org.walletReady) void Promise.resolve().then(refresh);
   }, [org.walletReady, refresh]);
+
+  // Live balance: any settled receive on the wallet refreshes balances and
+  // the activity list in place (the toast itself comes from wallet-events).
+  useEffect(() => {
+    if (!org.walletReady || !canViewHistory) return;
+    return onOrgPayment(() => void refresh());
+  }, [org.walletReady, canViewHistory, refresh]);
   // Council members: the wallet auto-unlocks on connect (they hold a
   // share), so fetch the history even without an admin's unlock.
   useEffect(() => {

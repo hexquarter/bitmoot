@@ -10,14 +10,18 @@ import type { CouncilState } from "../../lib/council/committee";
 import {
   getOrgBalances, getOrgStaticDepositAddress, getOrgTransfers, getOrgSparkAddress,
   getOrgLightningAddress, registerOrgLightningAddress, suggestLightningUsername, formatUsdb,
-  getOrgWallet, USDB_TOKEN_ID,
   type OrgBalances, type OrgTransfer, type OrgLightningAddress,
 } from "../../lib/spark";
+import { onOrgPayment } from "../../lib/wallet-events";
 import { fetchAddressBalance, fetchUtxos, explorerUiBase } from "../../lib/vault";
 import { AddressQr } from "../../components/AddressQr";
 import { useBtcUsd, satsToUsd } from "../../lib/pricestr";
 import { OrgWalletNote } from "../../components/OrgWalletNote";
 import { DkgCeremonyPanel, DkgCheckingCard, DkgRepairPanel } from "../../components/DkgCeremonyPanel";
+
+/** The reserve vault is L1-only and has no event stream: poll its balance
+ *  at a calm cadence (paused while the tab is hidden). */
+const VAULT_POLL_MS = 30_000;
 
 function fmtSats(n: bigint): string {
   return Number(n).toLocaleString("en-US");
@@ -164,36 +168,12 @@ export function TreasuryPage() {
     if (org.walletReady && !walletGate) void Promise.resolve().then(() => refresh({ auto: true }));
   }, [org.walletReady, refresh, walletGate]);
 
-  // Live incoming payments: the SDK fires an event per succeeded payment.
-  // Toast every new INCOMING payment and pull it into the activity list, so
-  // an admin watching the treasury sees money arrive without refreshing.
+  // Live incoming payments: the shared wallet-events subscription (Breez SDK
+  // event stream) fires the toast; here we just pull the fresh balance and
+  // activity list into the page.
   useEffect(() => {
     if (!org.walletReady || !canManage) return;
-    const wallet = getOrgWallet();
-    if (!wallet) return;
-    let listenerId: string | null = null;
-    let cancelled = false;
-    void wallet
-      .addEventListener({
-        onEvent(e) {
-          if (e.type !== "paymentSucceeded") return;
-          const payment = e.payment;
-          if (payment.paymentType !== "receive") return;
-          const isUsdb = payment.details?.type === "token"
-            && payment.details.metadata?.identifier === USDB_TOKEN_ID;
-          const amount = isUsdb ? `${formatUsdb(payment.amount)} USDB` : `${Number(payment.amount).toLocaleString("en-US")} sats`;
-          toast.success(`Treasury received ${amount}`);
-          void refresh({ auto: true });
-        },
-      })
-      .then((id) => {
-        if (cancelled) void wallet.removeEventListener(id);
-        else listenerId = id;
-      });
-    return () => {
-      cancelled = true;
-      if (listenerId != null) void wallet.removeEventListener(listenerId);
-    };
+    return onOrgPayment(() => void refresh({ auto: true }));
   }, [org.walletReady, canManage, refresh]);
 
   // Pending founding ceremony? Show the DKG panel for creators and members
@@ -233,12 +213,29 @@ export function TreasuryPage() {
   const vaultAddress = org.vault?.address;
   useEffect(() => {
     if (!vaultAddress) return;
-    fetchAddressBalance(vaultAddress)
-      .then(setVaultBalance)
-      .catch(() => setVaultBalance(null));
-    fetchUtxos(vaultAddress)
-      .then((u) => setUtxoCount(u.length))
-      .catch(() => setUtxoCount(0));
+    // The L1 vault has no event stream — poll the on-chain balance API at a
+    // calm cadence. The loop pauses while the tab is hidden so a forgotten
+    // background tab doesn't hammer the endpoint, and a re-visible tab
+    // refreshes immediately instead of waiting for the next tick.
+    let stopped = false;
+    const fetch = () => {
+      if (stopped || document.hidden) return;
+      fetchAddressBalance(vaultAddress)
+        .then((b) => { if (!stopped) setVaultBalance(b); })
+        .catch(() => { if (!stopped) setVaultBalance(null); });
+      fetchUtxos(vaultAddress)
+        .then((u) => { if (!stopped) setUtxoCount(u.length); })
+        .catch(() => { if (!stopped) setUtxoCount(0); });
+    };
+    fetch();
+    const interval = setInterval(fetch, VAULT_POLL_MS);
+    const onVisibility = () => { if (!document.hidden) fetch(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stopped = true;
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [vaultAddress]);
 
   const unlock = async () => {

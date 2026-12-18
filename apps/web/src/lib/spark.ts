@@ -377,8 +377,9 @@ export async function getOrgTransfers(wallet: BreezSdk, limit = 25): Promise<Org
   return res.payments.map(paymentToOrgTransfer);
 }
 
-/** UI-neutral mapping of one SDK payment record. */
-function paymentToOrgTransfer(payment: Payment): OrgTransfer {
+/** UI-neutral mapping of one SDK payment record. Exported for the live
+ *  event stream, which delivers the same Payment objects. */
+export function paymentToOrgTransfer(payment: Payment): OrgTransfer {
   const details = payment.details;
   const tokenDetails = details?.type === "token" ? details : null;
   const isUsdb = tokenDetails?.metadata?.identifier === USDB_TOKEN_ID;
