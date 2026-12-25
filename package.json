@@ -31,7 +31,7 @@
     "screens": "tsx scripts/capture-screens.ts"
   },
   "devDependencies": {
-    "playwright": "^1.65.2",
+    "playwright": "^1.66.1",
     "tsx": "^4.23.16"
   }
 }
